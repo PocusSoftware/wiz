@@ -16,7 +16,7 @@ use crate::widgets::anim::{drift_in, fade_between, letters, rise_in, slide_in, s
 use crate::widgets::keycap;
 use crate::widgets::slider::{Slider, SliderEvent};
 
-const STEPS: usize = 4;
+const STEPS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Intro {
@@ -266,6 +266,7 @@ impl Workspace {
             0 => self.welcome_hello(),
             1 => self.welcome_look(picker, blur, cx),
             2 => self.welcome_privacy(cx),
+            3 => self.welcome_secrets(cx),
             _ => self.welcome_done(),
         };
         let first = self.cfg.hosts.is_empty();
@@ -375,7 +376,7 @@ impl Workspace {
         let spots = self.spots.get();
         let hint = match step {
             2 => spots.eye.map(|b| (b, "Or switch it here, any time")),
-            3 => spots.keys.map(|b| (b, "Every shortcut lives here")),
+            4 => spots.keys.map(|b| (b, "Every shortcut lives here")),
             _ => None,
         };
         let layer = div()
@@ -601,6 +602,63 @@ impl Workspace {
             ))
     }
 
+    fn welcome_secrets(&self, cx: &mut Context<Self>) -> Div {
+        let store = secrets::store();
+        let picks = div()
+            .flex()
+            .gap_1()
+            .children(secrets::STORES.iter().enumerate().map(|(i, &s)| {
+                if store == s {
+                    primary_button(("welcome-store", i), s.name())
+                } else {
+                    button(("welcome-store", i), s.name())
+                        .on_click(cx.listener(move |t, _, w, cx| t.switch_store(s, w, cx)))
+                }
+            }));
+        let (hint, master) = match store {
+            Store::File => (
+                "Saved passwords go to an encrypted file, sealed with AES-256 under a key \
+                 from a master password (Argon2id). It can't be recovered if you forget it.",
+                Some(secrets::file_exists()),
+            ),
+            #[cfg(target_os = "macos")]
+            Store::Keychain => ("Saved passwords go to the macOS Keychain.", None),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(title("Keep passwords safe", 3))
+            .child(stagger_in(
+                div().text_color(c(palette().muted)).child(hint),
+                "welcome-secrets-hint",
+                6,
+            ))
+            .child(stagger_in(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .when(secrets::STORES.len() > 1, |d| d.child(picks))
+                    .map(|d| match master {
+                        Some(false) => d.child(
+                            primary_button("welcome-master", "Create master password").on_click(
+                                cx.listener(|t, _, w, cx| t.show_unlock(UnlockMode::Create, w, cx)),
+                            ),
+                        ),
+                        Some(true) => d.child(
+                            div()
+                                .text_xs()
+                                .text_color(c(palette().muted))
+                                .child("Master password is set"),
+                        ),
+                        None => d,
+                    }),
+                "welcome-secrets-row",
+                8,
+            ))
+    }
+
     fn welcome_done(&self) -> Div {
         let tips = [
             ("quick_connect", "Connect to user@host once"),
@@ -640,7 +698,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_6()
-            .child(title("You're all set", 3))
+            .child(title("You're all set", 4))
             .child(div().flex().flex_col().gap_1().children(rows))
     }
 }

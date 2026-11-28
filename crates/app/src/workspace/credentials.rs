@@ -24,6 +24,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(self.overlay, Some(Overlay::Welcome { .. })) {
+            self.under = self.overlay.take();
+        }
         if self.overlay.is_some() {
             self.after_unlock = None;
             return;
@@ -33,9 +36,16 @@ impl Workspace {
             &dialog,
             window,
             move |this, _, ev: &UnlockEvent, window, cx| {
-                this.overlay = None;
+                this.overlay = this.under.take();
                 let then = this.after_unlock.take();
-                window.focus(&this.focus, cx);
+                window.focus(
+                    if this.overlay.is_some() {
+                        &this.modal_focus
+                    } else {
+                        &this.focus
+                    },
+                    cx,
+                );
                 if let UnlockEvent::Done = ev {
                     if mode == UnlockMode::Change {
                         this.set_status("Master password changed.", false);

@@ -783,6 +783,23 @@ fn the_shortcuts_list_opens_over_the_tour_and_returns_to_it(cx: &mut TestAppCont
     )));
 }
 
+#[gpui::test]
+fn the_master_password_dialog_opens_over_the_tour_and_returns_to_it(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, Workspace::show_welcome);
+    root.update(cx, |r, cx| r.welcome_go(3, cx));
+    root.update_in(cx, |r, w, cx| r.show_unlock(UnlockMode::Create, w, cx));
+    cx.run_until_parked();
+    assert!(root.read_with(cx, |r, _| matches!(r.overlay, Some(Overlay::Unlock(_)))));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(root.read_with(cx, |r, _| matches!(
+        r.overlay,
+        Some(Overlay::Welcome { step: 3, .. })
+    )));
+}
+
 fn labels(root: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
     root.read_with(cx, |r, _| {
         r.tabs.iter().map(|t| t.label.to_string()).collect()
@@ -1164,6 +1181,24 @@ fn quick_shell(root: &Entity<Workspace>, cx: &mut VisualTestContext, tabs: usize
     wait(cx, root, "a quick connect shell", |r, _| {
         r.tabs.len() == tabs
     });
+}
+
+#[gpui::test]
+fn the_connection_closes_with_its_last_tab(cx: &mut TestAppContext) {
+    let _g = setup();
+    if !docker() {
+        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
+        return;
+    }
+    let (root, cx) = open_root(cx);
+    quick_shell(&root, cx, 1);
+    let open = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |r, _| r.conns.values().any(|l| l.open().is_some()))
+    };
+    assert!(open(cx));
+    root.update_in(cx, |r, w, cx| r.close_tab(0, w, cx));
+    cx.run_until_parked();
+    assert!(!open(cx));
 }
 
 #[gpui::test]
