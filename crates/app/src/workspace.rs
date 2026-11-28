@@ -784,6 +784,7 @@ impl Render for Workspace {
                                 .absolute()
                                 .size_full(),
                             )
+                            .children(self.tab_drop_zone(cx))
                     })
                     .children(self.pending_rows(cx))
                     .children(self.status_line(cx)),

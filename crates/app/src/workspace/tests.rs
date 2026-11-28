@@ -647,6 +647,32 @@ fn any_tabs_merge_into_a_split_and_come_apart_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_tab_dropped_on_the_open_tab_joins_its_split(cx: &mut TestAppContext) {
+    let _g = setup();
+    crate::prefs::update(|s| s.animations = Some(false)).unwrap();
+    let (root, cx) = open_root(cx);
+    logs_tab(&root, cx, "web");
+    logs_tab(&root, cx, "db");
+    let none = gpui::Modifiers::none();
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(gpui::point(px(100.), px(15.)), left, none);
+    for x in [120., 300., 700.] {
+        cx.simulate_mouse_move(gpui::point(px(x), px(x - 100.)), left, none);
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(gpui::point(px(700.), px(600.)), left, none);
+    cx.run_until_parked();
+    root.read_with(cx, |r, cx| {
+        assert_eq!(r.tabs.len(), 1);
+        let TabKind::Terminal(t) = &r.tabs[0].kind else {
+            panic!("not a split");
+        };
+        let titles: Vec<_> = t.panes.iter().map(|p| p.title(cx)).collect();
+        assert_eq!(titles, ["db", "web"]);
+    });
+}
+
+#[gpui::test]
 fn a_click_inside_a_docker_pane_focuses_it(cx: &mut TestAppContext) {
     let _g = setup();
     crate::prefs::update(|s| s.animations = Some(false)).unwrap();

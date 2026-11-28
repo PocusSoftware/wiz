@@ -1,5 +1,6 @@
 //! Split terminals: up to four shells in a tab, on one server or several, laid out for the space.
 
+use super::tab_menu::DraggedTab;
 use super::*;
 
 impl TermTab {
@@ -545,6 +546,36 @@ impl Workspace {
                     }))
                     .child(p.element()),
             )
+    }
+
+    pub(super) fn tab_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.page != Page::Tab || !cx.has_active_drag() {
+            return None;
+        }
+        let into = self.tabs.get(self.active)?.id;
+        Some(
+            div()
+                .id("tab-drop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .border_2()
+                .border_color(gpui::transparent_black())
+                .drag_over::<DraggedTab>(move |s, d, _, _| {
+                    if d.id == into {
+                        s
+                    } else {
+                        s.border_color(c(accent()))
+                    }
+                })
+                .on_drop(
+                    cx.listener(move |this, d: &DraggedTab, w, cx| {
+                        this.merge_tab(d.id, into, w, cx)
+                    }),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The terminals of a split tab in their columns and rows, with draggable dividers.
