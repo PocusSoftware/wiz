@@ -388,10 +388,7 @@ impl Workspace {
     ) -> Stateful<Div> {
         let h = &self.cfg.hosts[ix];
         let account = h.account();
-        let live = self
-            .conns
-            .get(&account)
-            .is_some_and(|l| !l.conn.is_closed());
+        let live = self.conns.get(&account).is_some_and(|l| l.open().is_some());
         let connecting = self.pending.iter().any(|p| p.account == account);
         let open = tabs_of(&self.tabs, &account).len();
         div()

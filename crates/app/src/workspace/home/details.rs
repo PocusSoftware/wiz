@@ -36,10 +36,7 @@ impl Workspace {
     pub(super) fn details(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let h = &self.cfg.hosts[ix];
         let account = h.account();
-        let live = self
-            .conns
-            .get(&account)
-            .is_some_and(|l| !l.conn.is_closed());
+        let live = self.conns.get(&account).is_some_and(|l| l.open().is_some());
         let subtitle = [
             logo(h, crate::prefs::get().show_os_logos()).map(|l| l.title.to_string()),
             h.group.as_deref().map(|g| privacy::redact(g).into_owned()),

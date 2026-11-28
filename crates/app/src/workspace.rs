@@ -26,8 +26,8 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -196,9 +196,18 @@ enum Page {
     Tab,
 }
 
+/// A connection that tabs can share. Only the tabs hold it, so it closes with the last one
+/// and the next shell logs in afresh (with the server's login message).
 struct Live {
-    conn: Arc<Connection>,
+    conn: Weak<Connection>,
     password: Option<Secret>,
+}
+
+impl Live {
+    /// The connection, while something still uses it and it is open.
+    fn open(&self) -> Option<Arc<Connection>> {
+        self.conn.upgrade().filter(|c| !c.is_closed())
+    }
 }
 
 enum Open {

@@ -115,8 +115,8 @@ impl Workspace {
     ) {
         let account = host.account();
         if let Some(live) = self.conns.get(&account) {
-            if !live.conn.is_closed() {
-                let (conn, pw) = (live.conn.clone(), live.password.clone());
+            if let Some(conn) = live.open() {
+                let pw = live.password.clone();
                 self.finish_open(host, conn, pw, what, window, cx);
                 return;
             }
@@ -143,11 +143,7 @@ impl Workspace {
         let hops: Vec<(Host, Option<Arc<Connection>>)> = chain
             .into_iter()
             .map(|h| {
-                let live = self
-                    .conns
-                    .get(&h.account())
-                    .filter(|l| !l.conn.is_closed())
-                    .map(|l| l.conn.clone());
+                let live = self.conns.get(&h.account()).and_then(Live::open);
                 (h, live)
             })
             .collect();
@@ -285,7 +281,7 @@ impl Workspace {
                         this.conns.insert(
                             account,
                             Live {
-                                conn: conn.clone(),
+                                conn: Arc::downgrade(&conn),
                                 password: pw.clone(),
                             },
                         );

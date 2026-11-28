@@ -33,7 +33,7 @@ impl Workspace {
         let account = self
             .conns
             .iter()
-            .find(|(_, l)| Arc::ptr_eq(&l.conn, &conn))
+            .find(|(_, l)| std::ptr::eq(l.conn.as_ptr(), Arc::as_ptr(&conn)))
             .map(|(k, _)| k.clone())
             .unwrap_or_default();
         let startup = self
