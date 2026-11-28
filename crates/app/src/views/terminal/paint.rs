@@ -4,7 +4,7 @@ use super::*;
 
 fn indexed(i: u8) -> u32 {
     match i {
-        0..=15 => palette().ansi[i as usize],
+        0..=15 => ansi()[i as usize],
         16..=231 => {
             let i = i as u32 - 16;
             let lvl = |n: u32| if n == 0 { 0 } else { 55 + 40 * n };
@@ -29,9 +29,9 @@ fn resolve(color: Color, default: u32) -> u32 {
                 | NamedColor::DimForeground
                 | NamedColor::Cursor => palette().text,
                 NamedColor::Background => bg(),
-                _ if i < 16 => palette().ansi[i],
+                _ if i < 16 => ansi()[i],
                 _ if i >= NamedColor::DimBlack as usize => {
-                    palette().ansi[(i - NamedColor::DimBlack as usize).min(7)]
+                    ansi()[(i - NamedColor::DimBlack as usize).min(7)]
                 }
                 _ => default,
             }

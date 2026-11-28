@@ -58,6 +58,19 @@ impl Workspace {
                 }
                 return;
             }
+            Some(Overlay::Welcome { .. }) => {
+                if self.welcome_key(key, window, cx) {
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            Some(Overlay::WhatsNew { .. }) => {
+                if matches!(key, "escape" | "enter") {
+                    self.close_intro(window, cx);
+                    cx.stop_propagation();
+                }
+                return;
+            }
             Some(Overlay::Help) => {
                 if key == "escape" {
                     self.close_help(window, cx);

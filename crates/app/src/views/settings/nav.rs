@@ -1,6 +1,7 @@
 //! The list of settings pages on the left, with reset and the version below it.
 
 use super::*;
+use crate::widgets::tip;
 
 impl SettingsView {
     pub(super) fn nav(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -83,6 +84,16 @@ impl SettingsView {
                         )
                     })
                     .child(
+                        action("show-welcome", "hat", "Welcome tour", palette().muted).on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ShowWelcome)),
+                        ),
+                    )
+                    .child(
+                        action("show-whats-new", "zap", "What's new", palette().muted).on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ShowWhatsNew)),
+                        ),
+                    )
+                    .child(
                         action("open-file", "file", "Open settings file", palette().muted)
                             .on_click(cx.listener(|t, _, _, cx| t.open_file(cx))),
                     )
@@ -124,8 +135,16 @@ impl SettingsView {
                     .gap_0p5()
                     .text_xs()
                     .text_color(c(palette().placeholder))
-                    .child(format!("Wiz {}", crate::version()))
-                    .child("Changes save automatically"),
+                    .child(link(
+                        "about-version",
+                        format!("Wiz {}", crate::version()),
+                        format!("https://github.com/{}", wiz_core::update::REPO),
+                    ))
+                    .child(link(
+                        "about-pocus",
+                        "Made by Pocus Software".into(),
+                        "https://pocus.software".into(),
+                    )),
             )
     }
 
@@ -170,6 +189,7 @@ impl SettingsView {
         self.apply(cx, |s| {
             *s = Settings {
                 secret_store: s.secret_store.take(),
+                last_seen_version: s.last_seen_version.take(),
                 ..Default::default()
             }
         });
@@ -193,6 +213,16 @@ impl SettingsView {
         self.category = category;
         cx.notify();
     }
+}
+
+fn link(id: &'static str, text: String, url: String) -> gpui::Stateful<gpui::Div> {
+    keyboard(div().id(id))
+        .focus(|s| s.text_color(c(palette().text)))
+        .cursor_pointer()
+        .hover(|s| s.text_color(c(palette().muted)).underline())
+        .tooltip(tip(url.clone()))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .child(text)
 }
 
 /// A row below the pages, styled like them so it reads as part of the sidebar.

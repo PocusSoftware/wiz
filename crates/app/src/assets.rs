@@ -141,6 +141,11 @@ icons!(
     "os/zorin",
 );
 
+const IMAGES: &[(&str, &[u8])] = &[(
+    "images/welcome.png",
+    include_bytes!("../assets/images/welcome.png"),
+)];
+
 /// Default UI and terminal fonts (SIL Open Font License, texts next to the files), so
 /// every platform looks the same without installing anything.
 pub const FONTS: &[&[u8]] = &[
@@ -162,6 +167,7 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS
             .iter()
+            .chain(IMAGES)
             .find(|(p, _)| *p == path)
             .map(|(_, b)| Cow::Borrowed(*b)))
     }

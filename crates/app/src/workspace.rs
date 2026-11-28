@@ -19,6 +19,7 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod update;
+mod welcome;
 mod windows;
 
 use std::cell::Cell;
@@ -259,6 +260,16 @@ enum Overlay {
         busy: bool,
         error: Option<SharedString>,
     },
+    Welcome {
+        step: usize,
+        back: bool,
+        picker: Entity<crate::widgets::accent::AccentPicker>,
+        blur: Entity<crate::widgets::slider::Slider>,
+    },
+    WhatsNew {
+        version: SharedString,
+        notes: SharedString,
+    },
 }
 
 pub struct Workspace {
@@ -267,6 +278,7 @@ pub struct Workspace {
     /// for them, so a dropped terminal can reconnect.
     quick: HashMap<String, (Host, Credentials)>,
     overlay: Option<Overlay>,
+    under: Option<Overlay>,
     /// What to do once the master password dialog succeeds.
     after_unlock: Option<AfterUnlock>,
     cfg_path: PathBuf,
@@ -330,6 +342,7 @@ pub struct Workspace {
     /// Around the dialog or menu on top, to keep Tab inside it.
     modal_focus: FocusHandle,
     window: gpui::AnyWindowHandle,
+    spots: Rc<Cell<welcome::Spots>>,
 }
 
 /// Width of the window buttons: three 40 px buttons and their border.
@@ -434,6 +447,7 @@ impl Workspace {
             cfg,
             quick: HashMap::new(),
             overlay: None,
+            under: None,
             after_unlock: None,
             cfg_path,
             conns: HashMap::new(),
@@ -470,6 +484,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             home_focus: cx.focus_handle().tab_stop(true),
             modal_focus: cx.focus_handle(),
+            spots: Rc::default(),
         }
     }
 
@@ -569,6 +584,8 @@ impl Workspace {
                     }
                     SettingsEvent::ChangeMaster => this.show_unlock(UnlockMode::Change, window, cx),
                     SettingsEvent::OpenUpdate => this.open_update(window, cx),
+                    SettingsEvent::ShowWelcome => this.show_welcome(window, cx),
+                    SettingsEvent::ShowWhatsNew => this.fetch_whats_new(true, window, cx),
                     SettingsEvent::Notify(text, error) => this.set_status(text.clone(), *error),
                 }
                 this.settings_changed(cx)
@@ -626,21 +643,26 @@ impl Workspace {
         }
     }
 
-    /// Quick switch for the privacy master setting.
-    fn toggle_hide(&mut self, cx: &mut Context<Self>) {
-        let on = !crate::prefs::get().hide_sensitive();
-        if let Err(e) = crate::prefs::update(|s| s.hide_sensitive = Some(on)) {
+    fn update_prefs(
+        &mut self,
+        f: impl FnOnce(&mut wiz_core::config::Settings),
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = crate::prefs::update(f) {
             self.set_status(format!("Could not save settings: {e}"), true);
         }
         self.settings_changed(cx);
     }
 
+    /// Quick switch for the privacy master setting.
+    fn toggle_hide(&mut self, cx: &mut Context<Self>) {
+        let on = !crate::prefs::get().hide_sensitive();
+        self.update_prefs(|s| s.hide_sensitive = Some(on), cx);
+    }
+
     fn zoom(&mut self, step: Option<f32>, cx: &mut Context<Self>) {
         let size = step.map(|d| zoomed(crate::prefs::get().terminal_font_size(), d));
-        if let Err(e) = crate::prefs::update(|s| s.terminal_font_size = size) {
-            self.set_status(format!("Could not save settings: {e}"), true);
-        }
-        self.settings_changed(cx);
+        self.update_prefs(|s| s.terminal_font_size = size, cx);
     }
 }
 

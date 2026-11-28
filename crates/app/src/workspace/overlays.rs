@@ -31,6 +31,18 @@ impl Workspace {
     pub(super) fn overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let controls_left = crate::prefs::get().window_controls() == WindowControls::Left;
         // `dismiss` runs on a click outside the dialog, for dialogs that may close that way.
+        let drag_strip = || {
+            crate::platform::title_bar(
+                div()
+                    .id("modal-drag")
+                    .absolute()
+                    .top_0()
+                    .left(px(if controls_left { CONTROLS_W } else { 0. }))
+                    .right(px(if controls_left { 0. } else { CONTROLS_W }))
+                    .h(px(TITLEBAR_H))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+            )
+        };
         let overlay = |id: &'static str, child: AnyElement, dismiss: Option<Dismiss>| {
             fade_in(
                 div()
@@ -45,16 +57,7 @@ impl Workspace {
                     .when_some(dismiss, |d, f| d.on_mouse_down(MouseButton::Left, f))
                     // The window still moves by its top edge. The strip leaves out the window
                     // buttons: Windows' hit test would take them for title bar otherwise.
-                    .child(crate::platform::title_bar(
-                        div()
-                            .id("modal-drag")
-                            .absolute()
-                            .top_0()
-                            .left(px(if controls_left { CONTROLS_W } else { 0. }))
-                            .right(px(if controls_left { 0. } else { CONTROLS_W }))
-                            .h(px(TITLEBAR_H))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                    ))
+                    .child(drag_strip())
                     .child(pop_in(
                         div()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -63,6 +66,7 @@ impl Workspace {
                     )),
                 (id, 0usize),
             )
+            .into_any_element()
         };
         let trust_dialog =
             self.trust.front().map(|req| {
@@ -291,6 +295,20 @@ impl Workspace {
                 self.update_view(*busy, error.clone(), cx),
                 Some(Box::new(cx.listener(|t, _, _, cx| t.close_update(cx)))),
             )),
+            Overlay::Welcome {
+                step,
+                back,
+                picker,
+                blur,
+            } => Some(
+                fade_in(self.welcome_view(*step, *back, picker, blur, cx), "welcome")
+                    .into_any_element(),
+            ),
+            Overlay::WhatsNew { version, notes } => Some(overlay(
+                "whats-new",
+                self.whats_new_view(version, notes, cx),
+                Some(Box::new(cx.listener(|t, _, w, cx| t.close_intro(w, cx)))),
+            )),
         });
         // No dismissing by a click outside: that would cancel the login by accident.
         let code = self
@@ -341,8 +359,18 @@ impl Workspace {
                 )),
             )
         });
+        let under = match &self.under {
+            Some(Overlay::Welcome {
+                step,
+                back,
+                picker,
+                blur,
+            }) => Some(self.welcome_view(*step, *back, picker, blur, cx)),
+            _ => None,
+        };
         let mut open: Vec<AnyElement> = [
             trust_dialog.map(IntoElement::into_any_element),
+            under.map(IntoElement::into_any_element),
             top.map(IntoElement::into_any_element),
             code.map(IntoElement::into_any_element),
             quit_dialog.map(IntoElement::into_any_element),

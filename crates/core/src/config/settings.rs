@@ -24,6 +24,8 @@ pub const DEFAULT_SECRET_FILES: &[&str] = &[
     ".pgpass",
 ];
 
+pub const BLUR_DEFAULT: u32 = 50;
+
 /// Which end of the tab bar has the minimize, maximize and close buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,6 +75,7 @@ pub struct Settings {
     pub oled_black: Option<bool>,
     /// See-through window with the desktop blurred behind it.
     pub blur: Option<bool>,
+    pub blur_amount: Option<u32>,
     /// Show each saved host's operating system logo on its card, found when connecting.
     pub show_os_logos: Option<bool>,
     /// The setting `colorful` replaced (inverted). Only read, to carry it over.
@@ -127,6 +130,7 @@ pub struct Settings {
     pub confirm_close: Option<bool>,
     /// Look for a newer release on GitHub now and then.
     pub check_updates: Option<bool>,
+    pub show_whats_new: Option<bool>,
     /// Reconnect a terminal on its own after the connection drops (network loss, reboot).
     pub auto_reconnect: Option<bool>,
     /// Close a terminal tab or pane when its shell exits (`exit`, Ctrl+D).
@@ -147,6 +151,7 @@ pub struct Settings {
     pub secret_store: Option<String>,
     /// Socket (a pipe on Windows) of the ssh-agent for agent hosts, empty for the default.
     pub agent_socket: Option<String>,
+    pub last_seen_version: Option<String>,
 }
 
 macro_rules! getters {
@@ -168,6 +173,7 @@ getters! {
     window_controls: WindowControls = WindowControls::Right;
     oled_black: bool = false;
     blur: bool = false;
+    blur_amount: u32 = BLUR_DEFAULT;
     show_os_logos: bool = true;
     show_latency: bool = false;
     show_split_button: bool = true;
@@ -200,6 +206,7 @@ getters! {
     keepalive_secs: u32 = 30;
     confirm_close: bool = true;
     check_updates: bool = true;
+    show_whats_new: bool = true;
     block_quit: bool = true;
     auto_reconnect: bool = true;
     close_on_exit: bool = true;

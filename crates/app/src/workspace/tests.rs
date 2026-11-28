@@ -741,6 +741,22 @@ fn help_opens_from_its_shortcut_and_closes_with_escape(cx: &mut TestAppContext) 
     assert!(root.read_with(cx, |r, _| !matches!(r.overlay, Some(Overlay::Help))));
 }
 
+#[gpui::test]
+fn the_shortcuts_list_opens_over_the_tour_and_returns_to_it(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, Workspace::show_welcome);
+    root.update(cx, |r, cx| r.welcome_go(3, cx));
+    cx.dispatch_action(ShowHelp);
+    assert!(root.read_with(cx, |r, _| matches!(r.overlay, Some(Overlay::Help))));
+    assert_eq!(crate::prefs::get().last_seen_version, None);
+    cx.simulate_keystrokes("escape");
+    assert!(root.read_with(cx, |r, _| matches!(
+        r.overlay,
+        Some(Overlay::Welcome { step: 3, .. })
+    )));
+}
+
 fn labels(root: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
     root.read_with(cx, |r, _| {
         r.tabs.iter().map(|t| t.label.to_string()).collect()

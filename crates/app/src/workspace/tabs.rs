@@ -514,17 +514,22 @@ impl Workspace {
                 .into_any_element(),
             );
         }
+        self.spots.set(welcome::Spots::default());
         if prefs.show_privacy_button() {
             window.push(
-                icon_button(
-                    "hide-btn",
-                    if privacy::hide() { "eye-off" } else { "eye" },
-                    "Hide sensitive information",
-                    if privacy::hide() {
-                        accent_text()
-                    } else {
-                        palette().muted
-                    },
+                welcome::track_spot(
+                    icon_button(
+                        "hide-btn",
+                        if privacy::hide() { "eye-off" } else { "eye" },
+                        "Hide sensitive information",
+                        if privacy::hide() {
+                            accent_text()
+                        } else {
+                            palette().muted
+                        },
+                    ),
+                    &self.spots,
+                    |s, b| s.eye = Some(b),
                 )
                 .on_click(cx.listener(|t, _, _, cx| t.toggle_hide(cx)))
                 .into_any_element(),
@@ -536,15 +541,19 @@ impl Workspace {
             .into_iter()
             .collect();
         app.push(
-            icon_button(
-                "help-btn",
-                "keyboard",
-                format!("Keyboard shortcuts ({})", crate::shortcuts::label("help")),
-                if matches!(self.overlay, Some(Overlay::Help)) {
-                    accent_text()
-                } else {
-                    palette().muted
-                },
+            welcome::track_spot(
+                icon_button(
+                    "help-btn",
+                    "keyboard",
+                    format!("Keyboard shortcuts ({})", crate::shortcuts::label("help")),
+                    if matches!(self.overlay, Some(Overlay::Help)) {
+                        accent_text()
+                    } else {
+                        palette().muted
+                    },
+                ),
+                &self.spots,
+                |s, b| s.keys = Some(b),
             )
             .on_click(cx.listener(|t, _, w, cx| t.toggle_help(w, cx)))
             .into_any_element(),

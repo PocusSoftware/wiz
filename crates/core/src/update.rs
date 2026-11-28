@@ -87,18 +87,9 @@ pub fn parse_release(json: &str, asset: &str) -> Result<Option<Release>> {
     let Some(a) = r.assets.into_iter().find(|a| a.name == asset) else {
         return Ok(None);
     };
-    let mut notes = r.body.unwrap_or_default();
-    if notes.len() > NOTES_MAX {
-        let mut end = NOTES_MAX;
-        while !notes.is_char_boundary(end) {
-            end -= 1;
-        }
-        notes.truncate(end);
-        notes.push_str("...");
-    }
     Ok(Some(Release {
         version: r.tag_name.trim_start_matches('v').to_string(),
-        notes,
+        notes: cut(r.body.unwrap_or_default()),
         page: r.html_url,
         asset: Asset {
             name: a.name,
@@ -111,11 +102,25 @@ pub fn parse_release(json: &str, asset: &str) -> Result<Option<Release>> {
     }))
 }
 
-pub fn newer_release() -> Result<Option<Release>> {
-    let Some(asset) = asset_name() else {
-        return Ok(None);
-    };
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+fn cut(mut notes: String) -> String {
+    if notes.len() > NOTES_MAX {
+        let mut end = NOTES_MAX;
+        while !notes.is_char_boundary(end) {
+            end -= 1;
+        }
+        notes.truncate(end);
+        notes.push_str("...");
+    }
+    notes
+}
+
+fn parse_notes(json: &str) -> Result<String> {
+    let r: GhRelease = serde_json::from_str(json).map_err(|e| Error::Update(e.to_string()))?;
+    Ok(cut(r.body.unwrap_or_default()))
+}
+
+fn api(path: &str) -> Result<String> {
+    let url = format!("https://api.github.com/repos/{REPO}/{path}");
     let out = curl(&[
         "-fsSL".as_ref(),
         "--max-time".as_ref(),
@@ -126,8 +131,23 @@ pub fn newer_release() -> Result<Option<Release>> {
         "User-Agent: Wiz".as_ref(),
         url.as_ref(),
     ])?;
-    let json = String::from_utf8(out).map_err(|e| Error::Update(e.to_string()))?;
+    String::from_utf8(out).map_err(|e| Error::Update(e.to_string()))
+}
+
+pub fn newer_release() -> Result<Option<Release>> {
+    let Some(asset) = asset_name() else {
+        return Ok(None);
+    };
+    let json = api("releases/latest")?;
     Ok(parse_release(&json, asset)?.filter(|r| is_newer(&r.version, CURRENT)))
+}
+
+pub fn release_notes(version: &str) -> Result<String> {
+    parse_notes(&api(&format!("releases/tags/v{version}"))?)
+}
+
+pub fn release_page(version: &str) -> String {
+    format!("https://github.com/{REPO}/releases/tag/v{version}")
 }
 
 pub fn download(asset: &Asset, dest: &Path) -> Result<()> {
@@ -246,6 +266,16 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(r.notes.len() <= NOTES_MAX + 3 && r.notes.ends_with("..."));
+    }
+
+    #[test]
+    fn notes_come_from_any_release_and_are_cut() {
+        assert_eq!(parse_notes(JSON).unwrap(), "Faster search");
+        let none = JSON.replace(r#""body": "Faster search","#, "");
+        assert_eq!(parse_notes(&none).unwrap(), "");
+        let long = JSON.replace("Faster search", &"é".repeat(NOTES_MAX));
+        assert!(parse_notes(&long).unwrap().ends_with("..."));
+        assert!(parse_notes("not json").is_err());
     }
 
     #[test]

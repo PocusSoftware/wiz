@@ -111,7 +111,11 @@ fn main() {
                     ..platform::window_options()
                 },
                 |window, cx| {
-                    let workspace = cx.new(|cx| Workspace::new(window, cx));
+                    let workspace = cx.new(|cx| {
+                        let mut w = Workspace::new(window, cx);
+                        w.start_intro(window, cx);
+                        w
+                    });
                     platform::on_window_open(window, &workspace, cx);
                     workspace
                 },

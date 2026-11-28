@@ -57,6 +57,16 @@ const LIGHT_ANSI: [u32; 16] = [
     0xcf4f24, 0x7d5e40, 0xc4502a, 0x4c4c52, 0xb84e26, 0x46464c, 0x8e8e93,
 ];
 
+const WHALE_DARK_ANSI: [u32; 16] = [
+    0x090a0b, 0xf37370, 0x7ccf8f, 0xe8a33d, 0x749afa, 0xb6a6f0, 0x7fd1c8, 0xdcdedf, 0x55595d,
+    0xf79896, 0x9fe0ad, 0xe8c98a, 0xa4bcfd, 0xcfc4f6, 0xa6e1da, 0xf6f7f8,
+];
+
+const WHALE_LIGHT_ANSI: [u32; 16] = [
+    0x0e1013, 0xc42f2c, 0x1f7a3a, 0x9a5b00, 0x2f55d4, 0x7150cc, 0x0d7a70, 0xd5d8dc, 0x696d72,
+    0xd8504c, 0x2e9450, 0xb87514, 0x4b60b3, 0x8a6ddc, 0x1a958a, 0xf7f8f9,
+];
+
 /// From the Zed "Hearth Dark" theme.
 const DARK: Palette = Palette {
     bg: DARK_BG,
@@ -168,6 +178,7 @@ static LOOK: Mutex<Look> = Mutex::new(Look {
 static PALETTE: AtomicU8 = AtomicU8::new(0);
 static OLED: AtomicBool = AtomicBool::new(false);
 static BLUR: AtomicBool = AtomicBool::new(false);
+static BLUR_AMOUNT: AtomicU32 = AtomicU32::new(wiz_core::config::BLUR_DEFAULT);
 static ACCENT: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT);
 static MONOCHROME: AtomicBool = AtomicBool::new(false);
 
@@ -226,6 +237,16 @@ pub fn set_oled(on: bool) {
 /// See-through window, with the desktop blurred behind it.
 pub fn set_blur(on: bool) {
     BLUR.store(on, Ordering::Relaxed);
+}
+
+pub fn set_blur_amount(amount: u32) {
+    BLUR_AMOUNT.store(amount, Ordering::Relaxed);
+}
+
+fn blur_alpha(amount: u32, dark: bool) -> f32 {
+    let base = if dark { 0.6 } else { 0.7 };
+    let shift = (amount.min(100) as f32 - wiz_core::config::BLUR_DEFAULT as f32) / 50.;
+    base - shift * 0.25
 }
 
 /// Whether the window shows the blurred desktop behind it.
@@ -295,7 +316,10 @@ pub fn bg() -> u32 {
 /// The fill of the window itself: the background, tinted over the desktop when blurred.
 pub fn backdrop() -> Hsla {
     if blurred() {
-        with_alpha(bg(), if is_dark() { 0.6 } else { 0.7 })
+        with_alpha(
+            bg(),
+            blur_alpha(BLUR_AMOUNT.load(Ordering::Relaxed), is_dark()),
+        )
     } else {
         c(bg())
     }
@@ -317,6 +341,16 @@ pub fn accent() -> u32 {
         palette().gray_accent
     } else {
         ACCENT.load(Ordering::Relaxed)
+    }
+}
+
+pub fn ansi() -> &'static [u32; 16] {
+    let whale =
+        !MONOCHROME.load(Ordering::Relaxed) && ACCENT.load(Ordering::Relaxed) == DEFAULT_ACCENT;
+    match (whale, is_dark()) {
+        (true, true) => &WHALE_DARK_ANSI,
+        (true, false) => &WHALE_LIGHT_ANSI,
+        (false, _) => &palette().ansi,
     }
 }
 
@@ -428,6 +462,33 @@ mod tests {
     //! Tests for `theme`.
 
     use super::*;
+
+    #[test]
+    fn the_terminal_uses_whale_colors_only_with_the_blue_accent() {
+        let _g = crate::testing::GLOBALS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        set_monochrome(false);
+        set_accent(DEFAULT_ACCENT);
+        assert!(ansi() == &WHALE_DARK_ANSI || ansi() == &WHALE_LIGHT_ANSI);
+        set_accent(0xf05a29);
+        assert_eq!(ansi(), &palette().ansi);
+        set_accent(DEFAULT_ACCENT);
+        set_monochrome(true);
+        assert_eq!(ansi(), &palette().ansi);
+        set_monochrome(false);
+    }
+
+    #[test]
+    fn blur_strength_keeps_todays_tint_at_the_default() {
+        let default = wiz_core::config::BLUR_DEFAULT;
+        assert_eq!(blur_alpha(default, true), 0.6);
+        assert_eq!(blur_alpha(default, false), 0.7);
+        assert!(blur_alpha(100, true) < blur_alpha(default, true));
+        assert!(blur_alpha(0, true) > blur_alpha(default, true));
+        assert!(blur_alpha(0, false) < 1.);
+        assert_eq!(blur_alpha(500, true), blur_alpha(100, true));
+    }
 
     #[test]
     fn parse_hex_colors() {

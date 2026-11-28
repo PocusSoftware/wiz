@@ -121,7 +121,12 @@ impl Workspace {
     pub(super) fn toggle_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.overlay, Some(Overlay::Help)) {
             self.close_help(window, cx);
-        } else if !self.modal_open() {
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::Welcome { .. })) {
+            self.under = self.overlay.take();
+        }
+        if !self.modal_open() {
             self.overlay = Some(Overlay::Help);
             window.focus(&self.modal_focus, cx);
             cx.notify();
@@ -130,9 +135,12 @@ impl Workspace {
 
     pub(super) fn close_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.overlay, Some(Overlay::Help)) {
-            self.overlay = None;
+            self.overlay = self.under.take();
         }
-        if self.page == Page::Tab {
+        if self.overlay.is_some() {
+            window.focus(&self.modal_focus, cx);
+            cx.notify();
+        } else if self.page == Page::Tab {
             self.select_tab(self.active, window, cx);
         } else {
             window.focus(&self.focus, cx);

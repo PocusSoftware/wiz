@@ -1,8 +1,10 @@
 //! Small building blocks shared by every view: buttons, icons, tooltips, checkboxes, plus
 //! the text input and animations in the submodules.
 
+pub mod accent;
 pub mod anim;
 pub mod input;
+pub mod slider;
 
 use gpui::{
     Action, AnyView, App, Context, Div, ElementId, IntoElement, KeyDownEvent, MouseButton, Render,

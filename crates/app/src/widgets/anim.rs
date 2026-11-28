@@ -11,7 +11,10 @@ fn ms(n: u64) -> Duration {
     }
 }
 
-use gpui::{Animation, AnimationExt, ElementId, IntoElement, Styled, ease_out_quint, px};
+use gpui::{
+    Animation, AnimationExt, Div, ElementId, IntoElement, ParentElement, Styled, div,
+    ease_out_quint, px, relative,
+};
 
 /// Fade in over 140 ms. Use an id that changes when the animation should replay.
 pub fn fade_in<E: Styled + IntoElement + 'static>(
@@ -50,24 +53,100 @@ pub fn pop_in<E: Styled + IntoElement + 'static>(
     )
 }
 
+fn lagged(lag: f32, dur: f32) -> Animation {
+    let total = dur + lag;
+    let ease = ease_out_quint();
+    Animation::new(ms(total as u64))
+        .with_easing(move |t| ease(((t * total - lag) / dur).clamp(0., 1.)))
+}
+
+pub fn rise_in<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    lag: f32,
+) -> impl IntoElement {
+    el.with_animation(id, lagged(lag, 170.), |el, t| {
+        el.opacity(t).mt(px((1.0 - t) * 8.0))
+    })
+}
+
 /// Like `pop_in`, started `index * 35 ms` later so a row of cards cascades.
 pub fn stagger_in<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
     index: usize,
 ) -> impl IntoElement {
-    const DUR: f32 = 170.0;
-    let delay = (index.min(8) as f32) * 35.0;
-    let total = DUR + delay;
-    let ease = ease_out_quint();
+    rise_in(el, id, (index.min(8) as f32) * 35.0)
+}
+
+pub fn slide_in<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    back: bool,
+) -> impl IntoElement {
+    let from = if back { -28. } else { 28. };
     el.with_animation(
         id,
-        Animation::new(ms(total as u64)).with_easing(move |t| {
-            let local = ((t * total - delay) / DUR).clamp(0.0, 1.0);
-            ease(local)
-        }),
-        |el, t| el.opacity(t).mt(px((1.0 - t) * 8.0)),
+        Animation::new(ms(260)).with_easing(ease_out_quint()),
+        move |el, t| el.relative().left(px((1.0 - t) * from)).opacity(t),
     )
+}
+
+pub fn stretch<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    from: f32,
+    to: f32,
+) -> impl IntoElement {
+    el.with_animation(id, lagged(0., 520.), move |el, t| {
+        el.w(relative(from + (to - from) * t))
+    })
+}
+
+pub fn drift_in<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+) -> impl IntoElement {
+    el.with_animation(id, lagged(0., 9000.), |el, t| {
+        let grow = 12. + 36. * t;
+        el.absolute()
+            .left(px(-grow))
+            .right(px(-grow))
+            .top(px(-grow * 0.64))
+            .bottom(px(-grow * 0.64))
+            .opacity((t * 8.).min(1.))
+    })
+}
+
+pub fn fade_between<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    from: f32,
+    to: f32,
+) -> impl IntoElement {
+    el.with_animation(id, lagged(0., 480.), move |el, t| {
+        el.opacity(from + (to - from) * t)
+    })
+}
+
+pub fn letters(text: &str, name: &'static str, salt: usize, delay: usize) -> Div {
+    const DUR: f32 = 420.;
+    const STEP: f32 = 24.;
+    div()
+        .flex()
+        .flex_wrap()
+        .children(text.chars().enumerate().map(move |(i, ch)| {
+            let lag = (delay + i) as f32 * STEP;
+            div()
+                .child(if ch == ' ' {
+                    '\u{a0}'.to_string()
+                } else {
+                    ch.to_string()
+                })
+                .with_animation((name, salt * 4096 + i), lagged(lag, DUR), |el, t| {
+                    el.relative().top(px((1. - t) * 14.)).opacity(t)
+                })
+        }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

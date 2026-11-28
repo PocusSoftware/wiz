@@ -67,16 +67,12 @@ impl SettingsView {
                     }),
                 ),
             ))
-            .child(self.toggle(
-                "a-colorful",
-                "Colorful",
-                "The accent color, and red, green and yellow icons and status \
-                 dots. Off is the gray theme.",
-                s.colorful(),
-                |s, v| s.colorful = Some(v),
-                cx,
+            .child(Self::row(
+                "Accent color",
+                "Buttons, the active tab, the cursor and focus. Gray leaves out color \
+                 everywhere, status dots included.",
+                self.accent.clone(),
             ))
-            .child(self.accent_row(cx))
             .child(self.toggle(
                 "a-oled",
                 "OLED black",
@@ -94,6 +90,14 @@ impl SettingsView {
                 |s, v| s.blur = Some(v),
                 cx,
             ))
+            .child(
+                Self::row(
+                    "Blur strength",
+                    "How much of the desktop shows through. It snaps to the mark, the default.",
+                    self.blur.clone(),
+                )
+                .when(!s.blur(), |d| d.opacity(0.45)),
+            )
             .child(Self::row(
                 "Window buttons",
                 "Which end of the tab bar has minimize, maximize and close.",
@@ -460,6 +464,14 @@ impl SettingsView {
                  it in the tab bar.",
                 s.check_updates(),
                 |s, v| s.check_updates = Some(v),
+                cx,
+            ))
+            .child(self.toggle(
+                "n-whats-new",
+                "Show what's new after updates",
+                "The first start of a new version lists what changed in it.",
+                s.show_whats_new(),
+                |s, v| s.show_whats_new = Some(v),
                 cx,
             ))
             .child(self.toggle(

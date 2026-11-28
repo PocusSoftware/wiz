@@ -1,9 +1,11 @@
 //! The update notice in the tab bar and the dialog that installs a new release.
 
 use gpui::{HighlightStyle, StyledText};
+use wiz_core::update::CURRENT;
 
 use super::*;
-use crate::update::{NoteKind, NoteLine};
+use crate::update::{NoteKind, NoteLine, note_lines};
+use crate::widgets::anim::letters;
 use crate::widgets::{close_button, dialog, dialog_header};
 
 impl Workspace {
@@ -92,7 +94,7 @@ impl Workspace {
             return div().into_any_element();
         };
         let page = r.page.clone();
-        let lines = crate::update::note_lines(&r.notes);
+        let lines = note_lines(&r.notes);
         let close = if busy {
             div().into_any_element()
         } else {
@@ -126,8 +128,7 @@ impl Workspace {
                     .text_xs()
                     .text_color(c(palette().muted))
                     .child(format!(
-                        "You have {}. Updating closes open sessions and restarts Wiz.",
-                        wiz_core::update::CURRENT
+                        "You have {CURRENT}. Updating closes open sessions and restarts Wiz."
                     )),
             )
             .when_some(error, |d, e| {
@@ -155,6 +156,115 @@ impl Workspace {
                         primary_button("update-go", "Update and restart")
                             .on_click(cx.listener(|t, _, _, cx| t.start_update(cx)))
                     }),
+            )
+            .into_any_element()
+    }
+}
+
+impl Workspace {
+    pub(super) fn fetch_whats_new(
+        &mut self,
+        asked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let notes = cx
+                .background_executor()
+                .spawn(async { wiz_core::update::release_notes(CURRENT) })
+                .await;
+            this.update_in(cx, |t, window, cx| {
+                t.show_whats_new(notes, asked, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_whats_new(
+        &mut self,
+        notes: wiz_core::Result<String>,
+        asked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match notes {
+            Ok(n) if n.trim().is_empty() => {
+                if asked {
+                    self.set_status(format!("Wiz {CURRENT} has no release notes."), false);
+                } else {
+                    self.update_prefs(|s| s.last_seen_version = Some(CURRENT.into()), cx);
+                }
+            }
+            Ok(n) if !self.modal_open() => {
+                self.overlay = Some(Overlay::WhatsNew {
+                    version: CURRENT.into(),
+                    notes: n.into(),
+                });
+                window.focus(&self.modal_focus, cx);
+            }
+            Err(e) if asked => {
+                self.set_status(format!("Could not load what's new: {e}"), true);
+            }
+            Ok(_) | Err(_) => {}
+        }
+        cx.notify();
+    }
+
+    pub(super) fn whats_new_view(
+        &self,
+        version: &str,
+        notes: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let page = wiz_core::update::release_page(version);
+        let lines = note_lines(notes);
+        div()
+            .map(|d| dialog(d, 480.))
+            .child(dialog_header(
+                letters(
+                    &format!("What's new in Wiz {version}"),
+                    "whats-new-title",
+                    0,
+                    0,
+                )
+                .font_weight(FontWeight::SEMIBOLD),
+                close_button("whats-new-close", "Close (Esc)")
+                    .on_click(cx.listener(|t, _, w, cx| t.close_intro(w, cx))),
+            ))
+            .child(
+                div()
+                    .id("whats-new-notes")
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .p_2()
+                    .rounded(px(3.))
+                    .bg(c(palette().panel))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_xs()
+                    .children(
+                        lines
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, l)| stagger_in(note_line(l), ("whats-new-line", i), i + 4)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("whats-new-page", "Release page")
+                            .on_click(move |_, _, cx| cx.open_url(&page)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        primary_button("whats-new-ok", "Got it")
+                            .on_click(cx.listener(|t, _, w, cx| t.close_intro(w, cx))),
+                    ),
             )
             .into_any_element()
     }

@@ -1,6 +1,5 @@
 //! Settings page: every behavior that can be configured, saved as you change it.
 
-mod accent;
 mod nav;
 mod pages;
 mod shortcuts;
@@ -12,14 +11,16 @@ use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
     KeyDownEvent, PathPromptOptions, Render, SharedString, Window, div, prelude::*, px,
 };
-use wiz_core::config::{Appearance, Contrast, Settings, Snippet, WindowControls};
+use wiz_core::config::{Appearance, BLUR_DEFAULT, Contrast, Settings, Snippet, WindowControls};
 use wiz_core::secrets::{self, Store};
 
 use crate::prefs;
 use crate::privacy;
 use crate::theme::*;
+use crate::widgets::accent::{AccentEvent, AccentPicker};
 use crate::widgets::input::{InputEvent, TextInput};
-use crate::widgets::{button, checkbox, icon_button, keyboard, primary_button, tip};
+use crate::widgets::slider::{Slider, SliderEvent};
+use crate::widgets::{button, checkbox, icon_button, keyboard, primary_button};
 
 /// Emitted after any change so the rest of the app can refresh. The secret store actions
 /// need the master password dialog and the host list, so the root view handles them.
@@ -32,6 +33,8 @@ pub enum SettingsEvent {
     /// Escape: back to the page Settings was opened from.
     Close,
     OpenUpdate,
+    ShowWelcome,
+    ShowWhatsNew,
     /// A message for the status line, and whether it is an error.
     Notify(String, bool),
 }
@@ -99,12 +102,11 @@ pub struct SettingsView {
     onepassword: Option<&'static str>,
     /// Filters the list on the shortcuts page.
     shortcut_search: Entity<TextInput>,
-    picker: accent::Picker,
     /// "Reset to defaults" was clicked and waits for a yes.
     confirm_reset: bool,
     update_check: Option<UpdateCheck>,
-    /// The accent color as #RRGGBB.
-    accent: Entity<TextInput>,
+    accent: Entity<AccentPicker>,
+    blur: Entity<Slider>,
     /// Known editors that are installed (`platform::installed_editors`).
     editors: Vec<&'static str>,
     error: Option<SharedString>,
@@ -150,8 +152,8 @@ impl SettingsView {
             onepassword: crate::platform::ONEPASSWORD_AGENT
                 .filter(|p| wiz_core::config::expand_home(p).exists()),
             shortcut_search: make("Search shortcuts", cx),
-            accent: make("#3a63ec", cx),
-            picker: Default::default(),
+            accent: cx.new(|cx| AccentPicker::new(20., cx)),
+            blur: cx.new(|_| Slider::new(prefs::get().blur_amount(), BLUR_DEFAULT, 160.)),
             confirm_reset: false,
             update_check: None,
             editors: crate::platform::installed_editors(),
@@ -164,6 +166,22 @@ impl SettingsView {
             editing: None,
         };
         this.load_inputs(cx);
+        cx.subscribe(&this.blur, |t, _, ev: &SliderEvent, cx| match *ev {
+            SliderEvent::Moved(v) => {
+                set_blur_amount(v);
+                cx.refresh_windows();
+            }
+            SliderEvent::Released(v) => t.apply(cx, move |s| s.blur_amount = Some(v)),
+        })
+        .detach();
+        cx.subscribe(&this.accent, |t, _, ev: &AccentEvent, cx| {
+            match ev {
+                AccentEvent::Changed => cx.emit(SettingsEvent::Changed),
+                AccentEvent::Failed(e) => t.error = Some(e.clone()),
+            }
+            cx.notify();
+        })
+        .detach();
         this.load_snippets();
         cx.subscribe(&this.shortcut_search, |_, _, _: &InputEvent, cx| {
             cx.notify()
@@ -176,7 +194,6 @@ impl SettingsView {
             &this.patterns,
             &this.editor,
             &this.agent_socket,
-            &this.accent,
         ] {
             cx.subscribe(input, |t, _, _: &InputEvent, cx| t.sync_inputs(cx))
                 .detach();
@@ -185,7 +202,7 @@ impl SettingsView {
     }
 
     /// Fill the text fields from the current settings.
-    fn load_inputs(&self, cx: &mut Context<Self>) {
+    pub fn load_inputs(&self, cx: &mut Context<Self>) {
         let s = prefs::get();
         let ui = s.ui_font.clone().unwrap_or_default();
         let term = s.terminal_font.clone().unwrap_or_default();
@@ -199,8 +216,9 @@ impl SettingsView {
         self.editor.update(cx, |i, _| i.set_value(&editor));
         let socket = s.agent_socket();
         self.agent_socket.update(cx, |i, _| i.set_value(&socket));
-        let accent = s.accent_color();
-        self.accent.update(cx, |i, _| i.set_value(&accent));
+        self.accent.update(cx, |p, cx| p.load(cx));
+        let amount = s.blur_amount();
+        self.blur.update(cx, |b, _| b.set_value(amount));
     }
 
     fn sync_inputs(&mut self, cx: &mut Context<Self>) {
@@ -214,8 +232,6 @@ impl SettingsView {
             self.editor.update(cx, |i, _| i.set_value(&editor));
         }
         let socket = self.agent_socket.read(cx).value().trim().to_string();
-        // Half-typed colors wait until they are complete.
-        let accent = parse_hex(self.accent.read(cx).value());
         self.apply(cx, move |s| {
             s.ui_font = (!ui.is_empty()).then(|| ui.clone());
             s.terminal_font = (!term.is_empty()).then(|| term.clone());
@@ -223,9 +239,6 @@ impl SettingsView {
             s.secret_file_patterns = Some(pats.clone());
             s.editor_app = Some(editor);
             s.agent_socket = Some(socket);
-            if let Some(rgb) = accent {
-                s.accent_color = Some(format!("#{rgb:06x}"));
-            }
         });
     }
 
