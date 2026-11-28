@@ -179,6 +179,7 @@ pub fn window_options() -> WindowOptions {
             traffic_light_position: Some(point(px(-100.), px(-100.))),
         }),
         app_owns_titlebar_drag: true,
+        is_movable: false,
         ..Default::default()
     }
 }
