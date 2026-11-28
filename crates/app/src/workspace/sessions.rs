@@ -123,7 +123,7 @@ impl Workspace {
         self.push_or_split(
             label,
             TabKind::Docker(view),
-            account,
+            Some(account),
             split_into,
             window,
             cx,
@@ -135,7 +135,7 @@ impl Workspace {
         &mut self,
         label: String,
         kind: TabKind,
-        account: String,
+        account: Option<String>,
         split_into: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -145,7 +145,7 @@ impl Workspace {
             && let TabKind::Terminal(t) = &self.tabs[ix].kind
             && t.panes.len() < split::max_panes()
         {
-            let pane = self.new_tab(label, kind, Some(account), cx);
+            let pane = self.new_tab(label, kind, account, cx);
             if let TabKind::Terminal(t) = &mut self.tabs[ix].kind {
                 t.panes.push(PaneView::View(Box::new(pane)));
                 t.focused = t.panes.len() - 1;
@@ -153,7 +153,7 @@ impl Workspace {
             self.select_tab(ix, window, cx);
             return;
         }
-        self.push_tab(label, kind, Some(account), window, cx);
+        self.push_tab(label, kind, account, window, cx);
     }
 
     /// A files tab: this Mac on the left, the host on the right.
@@ -192,7 +192,7 @@ impl Workspace {
                     this.push_or_split(
                         label,
                         TabKind::Sftp(view),
-                        host.account(),
+                        Some(host.account()),
                         split_into,
                         window,
                         cx,
@@ -308,16 +308,22 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_local_docker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_local_docker(
+        &mut self,
+        split_into: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.new(|cx| DockerView::new(Backend::Local, false, cx));
         cx.subscribe_in(&view, window, |this, _, ev: &DockerEvent, window, cx| {
             this.on_docker_event(ev, None, window, cx)
         })
         .detach();
-        self.push_tab(
+        self.push_or_split(
             "Local Docker".into(),
             TabKind::Docker(view),
             None,
+            split_into,
             window,
             cx,
         );

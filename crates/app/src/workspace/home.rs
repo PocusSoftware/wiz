@@ -484,7 +484,7 @@ impl Workspace {
             .border_color(gpui::transparent_black())
             .cursor_pointer()
             .hover(|s| s.bg(c(palette().hover)))
-            .on_click(cx.listener(|t, _, w, cx| t.open_local_docker(w, cx)))
+            .on_click(cx.listener(|t, _, w, cx| t.open_local_docker(None, w, cx)))
             .child(icon("container", 16., palette().muted))
             .child(
                 div()

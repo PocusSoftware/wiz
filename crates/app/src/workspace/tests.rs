@@ -1191,6 +1191,28 @@ fn files_open_beside_the_shell(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn local_docker_opens_beside_the_shell(cx: &mut TestAppContext) {
+    let _g = setup();
+    if !docker() {
+        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
+        return;
+    }
+    let (root, cx) = open_root(cx);
+    quick_shell(&root, cx, 1);
+    root.update_in(cx, Workspace::split_local_docker);
+    root.read_with(cx, |r, _| {
+        let t = term(r).unwrap();
+        assert_eq!(t.panes.len(), 2);
+        assert!(matches!(
+            t.panes[1].tab().map(|t| &t.kind),
+            Some(TabKind::Docker(_))
+        ));
+        assert_eq!(t.focused, 1);
+        assert_eq!(r.tabs.len(), 1);
+    });
+}
+
+#[gpui::test]
 fn docker_opens_beside_the_shell(cx: &mut TestAppContext) {
     let _g = setup();
     if !docker() {

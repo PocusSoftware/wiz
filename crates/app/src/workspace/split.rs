@@ -212,6 +212,15 @@ impl Workspace {
         }
     }
 
+    pub(super) fn split_local_docker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
+            return;
+        }
+        if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
+            self.open_local_docker(Some(id), window, cx);
+        }
+    }
+
     /// The active tab's id, and the host, connection and password of its focused shell,
     /// when there is room for another pane and the connection is still open.
     fn focused_host(

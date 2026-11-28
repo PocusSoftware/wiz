@@ -460,7 +460,19 @@ impl Workspace {
             t.close_tab_menu(w, cx);
             t.split(w, cx);
         }));
-        let mut items = vec![same.into_any_element()];
+        let local = Self::split_row(
+            "sm-local-docker",
+            icon("container", 14., palette().muted),
+            "Local Docker".into(),
+            None,
+            SharedString::default(),
+            [],
+        )
+        .on_click(cx.listener(|t, _, w, cx| {
+            t.close_tab_menu(w, cx);
+            t.split_local_docker(w, cx);
+        }));
+        let mut items = vec![same.into_any_element(), local.into_any_element()];
         if !self.cfg.hosts.is_empty() {
             items.push(
                 div()
