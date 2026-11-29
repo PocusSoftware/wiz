@@ -167,16 +167,17 @@ fn verify(path: &Path, asset: &Asset) -> Result<()> {
     if bytes.len() as u64 != asset.size {
         return Err(Error::Update("the download is incomplete".into()));
     }
-    if let Some(want) = &asset.sha256 {
-        let got: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        if &got != want {
-            return Err(Error::Update(
-                "the download does not match its checksum".into(),
-            ));
-        }
+    let Some(want) = &asset.sha256 else {
+        return Err(Error::Update("the release has no checksum".into()));
+    };
+    let got: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if &got != want {
+        return Err(Error::Update(
+            "the download does not match its checksum".into(),
+        ));
     }
     Ok(())
 }
@@ -291,7 +292,7 @@ mod tests {
         };
         let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert!(verify(&f, &asset(3, Some(good))).is_ok());
-        assert!(verify(&f, &asset(3, None)).is_ok());
+        assert!(verify(&f, &asset(3, None)).is_err());
         assert!(verify(&f, &asset(4, Some(good))).is_err());
         assert!(verify(&f, &asset(3, Some(&"0".repeat(64)))).is_err());
     }
