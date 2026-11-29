@@ -1,4 +1,5 @@
-//! The accent color picker: gray, preset swatches, a custom color square and a #RRGGBB field.
+//! The color picker for the accent or the blur tint: gray or none, preset swatches, a custom
+//! color square and a #RRGGBB field.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -39,12 +40,49 @@ enum Drag {
     Hue,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    Accent,
+    BlurTint,
+}
+
+impl Target {
+    fn current(self, s: &Settings) -> Option<u32> {
+        match self {
+            Self::Accent => s
+                .colorful()
+                .then(|| parse_hex(&s.accent_color()).unwrap_or(DEFAULT_ACCENT)),
+            Self::BlurTint => parse_hex(&s.blur_tint()),
+        }
+    }
+
+    fn set(self, s: &mut Settings, rgb: Option<u32>) {
+        match (self, rgb) {
+            (Self::Accent, Some(rgb)) => {
+                s.accent_color = Some(format!("#{rgb:06x}"));
+                s.colorful = Some(true);
+            }
+            (Self::Accent, None) => s.colorful = Some(false),
+            (Self::BlurTint, rgb) => s.blur_tint = rgb.map(|rgb| format!("#{rgb:06x}")),
+        }
+    }
+
+    fn id(self, part: &str) -> gpui::ElementId {
+        let name = match self {
+            Self::Accent => "accent",
+            Self::BlurTint => "tint",
+        };
+        gpui::ElementId::Name(format!("{name}-{part}").into())
+    }
+}
+
 pub enum AccentEvent {
     Changed,
     Failed(SharedString),
 }
 
 pub struct AccentPicker {
+    target: Target,
     hex: Entity<TextInput>,
     size: f32,
     open: bool,
@@ -97,21 +135,20 @@ fn swatch(id: impl Into<gpui::ElementId>, size: f32, on: bool, check: u32) -> gp
 }
 
 impl AccentPicker {
-    pub fn new(size: f32, cx: &mut Context<Self>) -> Self {
-        let hex = cx.new(|cx| TextInput::new("#3a63ec", false, cx));
-        cx.subscribe(&hex, |t, input, _: &InputEvent, cx| {
+    pub fn new(target: Target, size: f32, cx: &mut Context<Self>) -> Self {
+        let placeholder = match target {
+            Target::Accent => "#3a63ec",
+            Target::BlurTint => "None",
+        };
+        let hex = cx.new(|cx| TextInput::new(placeholder, false, cx));
+        cx.subscribe(&hex, move |t, input, _: &InputEvent, cx| {
             if let Some(rgb) = parse_hex(input.read(cx).value()) {
-                t.save(
-                    |s| {
-                        s.accent_color = Some(format!("#{rgb:06x}"));
-                        s.colorful = Some(true);
-                    },
-                    cx,
-                );
+                t.save(|s| target.set(s, Some(rgb)), cx);
             }
         })
         .detach();
         let this = Self {
+            target,
             hex,
             size,
             open: false,
@@ -124,7 +161,11 @@ impl AccentPicker {
     }
 
     pub fn load(&self, cx: &mut gpui::App) {
-        let hex = crate::prefs::get().accent_color();
+        let s = crate::prefs::get();
+        let hex = match self.target {
+            Target::Accent => s.accent_color(),
+            Target::BlurTint => s.blur_tint(),
+        };
         self.hex.update(cx, |i, _| i.set_value(&hex));
     }
 
@@ -138,20 +179,21 @@ impl AccentPicker {
         cx.notify();
     }
 
-    fn pick(&mut self, rgb: u32, cx: &mut Context<Self>) {
-        let hex = format!("#{rgb:06x}");
-        self.hex.update(cx, |i, _| i.set_value(&hex));
-        self.save(
-            |s| {
-                s.accent_color = Some(hex);
-                s.colorful = Some(true);
-            },
-            cx,
-        );
+    fn pick(&mut self, rgb: Option<u32>, cx: &mut Context<Self>) {
+        let target = self.target;
+        self.save(|s| target.set(s, rgb), cx);
+        self.load(cx);
+    }
+
+    fn shown(&self, cx: &gpui::App) -> u32 {
+        parse_hex(self.hex.read(cx).value()).unwrap_or_else(|| match self.target {
+            Target::Accent => accent(),
+            Target::BlurTint => bg(),
+        })
     }
 
     fn panel(&self, cx: &mut Context<Self>) -> Div {
-        let rgb = parse_hex(self.hex.read(cx).value()).unwrap_or_else(accent);
+        let rgb = self.shown(cx);
         let (h, s, v) = rgb_to_hsv(rgb);
         let hue_color = |deg: f32| c(hsv_to_rgb((deg, 1., 1.)));
         let (plane, hue) = (self.plane.clone(), self.hue.clone());
@@ -269,7 +311,7 @@ impl AccentPicker {
                 ((pos.y - b.origin.y) / b.size.height).clamp(0., 1.),
             )
         };
-        let (h, s, v) = rgb_to_hsv(parse_hex(self.hex.read(cx).value()).unwrap_or_else(accent));
+        let (h, s, v) = rgb_to_hsv(self.shown(cx));
         let hsv = match drag {
             Drag::Plane => {
                 let (x, y) = share(self.plane.get());
@@ -286,44 +328,47 @@ impl AccentPicker {
         if self.drag.take().is_some()
             && let Some(rgb) = parse_hex(self.hex.read(cx).value())
         {
-            self.pick(rgb, cx);
+            self.pick(Some(rgb), cx);
         }
     }
 }
 
 impl Render for AccentPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = crate::prefs::get();
-        let colorful = s.colorful();
-        let current = parse_hex(&s.accent_color()).unwrap_or(DEFAULT_ACCENT);
-        let preset = SWATCHES.iter().any(|&(_, rgb)| rgb == current);
+        let target = self.target;
+        let current = target.current(&crate::prefs::get());
+        let preset = current.is_none_or(|rgb| SWATCHES.iter().any(|&(_, s)| s == rgb));
+        let (none_color, none_tip) = match target {
+            Target::Accent => (GRAY, "Gray, no colors"),
+            Target::BlurTint => (palette().border, "No tint"),
+        };
         let size = self.size;
         div()
             .flex()
             .items_center()
             .gap_1p5()
             .child(
-                swatch("accent-gray", size, !colorful, 0xffffff)
-                    .bg(c(GRAY))
-                    .tooltip(tip("Gray, no colors"))
-                    .on_click(cx.listener(|t, _, _, cx| t.save(|s| s.colorful = Some(false), cx))),
+                swatch(target.id("none"), size, current.is_none(), 0xffffff)
+                    .bg(c(none_color))
+                    .tooltip(tip(none_tip))
+                    .on_click(cx.listener(|t, _, _, cx| t.pick(None, cx))),
             )
             .children(SWATCHES.iter().enumerate().map(|(i, &(name, rgb))| {
                 swatch(
-                    ("accent", i),
+                    target.id(&i.to_string()),
                     size,
-                    colorful && rgb == current,
+                    current == Some(rgb),
                     if rgb == 0xffffff { 0x000000 } else { 0xffffff },
                 )
                 .bg(c(rgb))
                 .tooltip(tip(name))
-                .on_click(cx.listener(move |t, _, _, cx| t.pick(rgb, cx)))
+                .on_click(cx.listener(move |t, _, _, cx| t.pick(Some(rgb), cx)))
             }))
             .child(
                 div()
                     .relative()
                     .child(
-                        swatch("accent-custom", size, colorful && !preset, 0xffffff)
+                        swatch(target.id("custom"), size, !preset, 0xffffff)
                             .bg(linear_gradient(
                                 45.,
                                 linear_color_stop(c(0xe5484d), 0.),

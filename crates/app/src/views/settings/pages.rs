@@ -98,6 +98,14 @@ impl SettingsView {
                 )
                 .when(!s.blur(), |d| d.opacity(0.45)),
             )
+            .child(
+                Self::row(
+                    "Blur tint",
+                    "A color mixed into the see-through window.",
+                    self.tint.clone(),
+                )
+                .when(!s.blur(), |d| d.opacity(0.45)),
+            )
             .child(Self::row(
                 "Window buttons",
                 "Which end of the tab bar has minimize, maximize and close.",

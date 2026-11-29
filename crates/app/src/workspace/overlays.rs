@@ -299,10 +299,14 @@ impl Workspace {
                 step,
                 back,
                 picker,
+                tint,
                 blur,
             } => Some(
-                fade_in(self.welcome_view(*step, *back, picker, blur, cx), "welcome")
-                    .into_any_element(),
+                fade_in(
+                    self.welcome_view(*step, *back, picker, tint, blur, cx),
+                    "welcome",
+                )
+                .into_any_element(),
             ),
             Overlay::WhatsNew { version, notes } => Some(overlay(
                 "whats-new",
@@ -364,8 +368,9 @@ impl Workspace {
                 step,
                 back,
                 picker,
+                tint,
                 blur,
-            }) => Some(self.welcome_view(*step, *back, picker, blur, cx)),
+            }) => Some(self.welcome_view(*step, *back, picker, tint, blur, cx)),
             _ => None,
         };
         let mut open: Vec<AnyElement> = [

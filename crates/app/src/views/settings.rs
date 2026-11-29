@@ -17,7 +17,7 @@ use wiz_core::secrets::{self, Store};
 use crate::prefs;
 use crate::privacy;
 use crate::theme::*;
-use crate::widgets::accent::{AccentEvent, AccentPicker};
+use crate::widgets::accent::{AccentEvent, AccentPicker, Target};
 use crate::widgets::input::{InputEvent, TextInput};
 use crate::widgets::slider::{Slider, SliderEvent};
 use crate::widgets::{button, checkbox, icon_button, keyboard, primary_button};
@@ -106,6 +106,7 @@ pub struct SettingsView {
     confirm_reset: bool,
     update_check: Option<UpdateCheck>,
     accent: Entity<AccentPicker>,
+    tint: Entity<AccentPicker>,
     blur: Entity<Slider>,
     /// Known editors that are installed (`platform::installed_editors`).
     editors: Vec<&'static str>,
@@ -152,7 +153,8 @@ impl SettingsView {
             onepassword: crate::platform::ONEPASSWORD_AGENT
                 .filter(|p| wiz_core::config::expand_home(p).exists()),
             shortcut_search: make("Search shortcuts", cx),
-            accent: cx.new(|cx| AccentPicker::new(20., cx)),
+            accent: cx.new(|cx| AccentPicker::new(Target::Accent, 20., cx)),
+            tint: cx.new(|cx| AccentPicker::new(Target::BlurTint, 20., cx)),
             blur: cx.new(|_| Slider::new(prefs::get().blur_amount(), BLUR_DEFAULT, 160.)),
             confirm_reset: false,
             update_check: None,
@@ -174,14 +176,16 @@ impl SettingsView {
             SliderEvent::Released(v) => t.apply(cx, move |s| s.blur_amount = Some(v)),
         })
         .detach();
-        cx.subscribe(&this.accent, |t, _, ev: &AccentEvent, cx| {
-            match ev {
-                AccentEvent::Changed => cx.emit(SettingsEvent::Changed),
-                AccentEvent::Failed(e) => t.error = Some(e.clone()),
-            }
-            cx.notify();
-        })
-        .detach();
+        for picker in [&this.accent, &this.tint] {
+            cx.subscribe(picker, |t, _, ev: &AccentEvent, cx| {
+                match ev {
+                    AccentEvent::Changed => cx.emit(SettingsEvent::Changed),
+                    AccentEvent::Failed(e) => t.error = Some(e.clone()),
+                }
+                cx.notify();
+            })
+            .detach();
+        }
         this.load_snippets();
         cx.subscribe(&this.shortcut_search, |_, _, _: &InputEvent, cx| {
             cx.notify()
@@ -217,6 +221,7 @@ impl SettingsView {
         let socket = s.agent_socket();
         self.agent_socket.update(cx, |i, _| i.set_value(&socket));
         self.accent.update(cx, |p, cx| p.load(cx));
+        self.tint.update(cx, |p, cx| p.load(cx));
         let amount = s.blur_amount();
         self.blur.update(cx, |b, _| b.set_value(amount));
     }

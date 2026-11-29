@@ -76,6 +76,7 @@ pub struct Settings {
     /// See-through window with the desktop blurred behind it.
     pub blur: Option<bool>,
     pub blur_amount: Option<u32>,
+    pub blur_tint: Option<String>,
     /// Show each saved host's operating system logo on its card, found when connecting.
     pub show_os_logos: Option<bool>,
     /// The setting `colorful` replaced (inverted). Only read, to carry it over.
@@ -174,6 +175,7 @@ getters! {
     oled_black: bool = false;
     blur: bool = false;
     blur_amount: u32 = BLUR_DEFAULT;
+    blur_tint: String = String::new();
     show_os_logos: bool = true;
     show_latency: bool = false;
     show_split_button: bool = true;

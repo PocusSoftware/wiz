@@ -11,7 +11,7 @@ use wiz_core::config::{Appearance, BLUR_DEFAULT, Contrast};
 use wiz_core::update::{CURRENT, is_newer};
 
 use super::*;
-use crate::widgets::accent::{AccentEvent, AccentPicker};
+use crate::widgets::accent::{AccentEvent, AccentPicker, Target};
 use crate::widgets::anim::{drift_in, fade_between, letters, rise_in, slide_in, stretch};
 use crate::widgets::keycap;
 use crate::widgets::slider::{Slider, SliderEvent};
@@ -172,15 +172,18 @@ impl Workspace {
         if self.modal_open() {
             return;
         }
-        let picker = cx.new(|cx| AccentPicker::new(24., cx));
-        cx.subscribe(&picker, |t, _, ev: &AccentEvent, cx| match ev {
-            AccentEvent::Changed => t.settings_changed(cx),
-            AccentEvent::Failed(e) => {
-                t.set_status(e.clone(), true);
-                cx.notify();
-            }
-        })
-        .detach();
+        let picker = cx.new(|cx| AccentPicker::new(Target::Accent, 24., cx));
+        let tint = cx.new(|cx| AccentPicker::new(Target::BlurTint, 24., cx));
+        for p in [&picker, &tint] {
+            cx.subscribe(p, |t, _, ev: &AccentEvent, cx| match ev {
+                AccentEvent::Changed => t.settings_changed(cx),
+                AccentEvent::Failed(e) => {
+                    t.set_status(e.clone(), true);
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         let blur = cx.new(|_| Slider::new(crate::prefs::get().blur_amount(), BLUR_DEFAULT, 140.));
         cx.subscribe(&blur, |t, _, ev: &SliderEvent, cx| match *ev {
             SliderEvent::Moved(v) => {
@@ -194,6 +197,7 @@ impl Workspace {
             step: 0,
             back: false,
             picker,
+            tint,
             blur,
         });
         window.focus(&self.modal_focus, cx);
@@ -259,12 +263,13 @@ impl Workspace {
         step: usize,
         back: bool,
         picker: &Entity<AccentPicker>,
+        tint: &Entity<AccentPicker>,
         blur: &Entity<Slider>,
         cx: &mut Context<Self>,
     ) -> Div {
         let body = match step {
             0 => self.welcome_hello(),
-            1 => self.welcome_look(picker, blur, cx),
+            1 => self.welcome_look(picker, tint, blur, cx),
             2 => self.welcome_privacy(cx),
             3 => self.welcome_secrets(cx),
             _ => self.welcome_done(),
@@ -441,6 +446,7 @@ impl Workspace {
     fn welcome_look(
         &self,
         picker: &Entity<AccentPicker>,
+        tint: &Entity<AccentPicker>,
         slider: &Entity<Slider>,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -509,19 +515,43 @@ impl Workspace {
             .child(stagger_in(
                 div()
                     .flex()
-                    .gap_4()
+                    .flex_col()
+                    .gap_3()
                     .child(
-                        checkbox("welcome-oled", oled, "OLED black").on_click(cx.listener(
-                            move |t, _, _, cx| t.update_prefs(|s| s.oled_black = Some(!oled), cx),
-                        )),
-                    )
-                    .child(
-                        checkbox("welcome-blur", blur, "Blurred background").on_click(cx.listener(
-                            move |t, _, _, cx| t.update_prefs(|s| s.blur = Some(!blur), cx),
-                        )),
+                        div()
+                            .flex()
+                            .gap_4()
+                            .child(checkbox("welcome-oled", oled, "OLED black").on_click(
+                                cx.listener(move |t, _, _, cx| {
+                                    t.update_prefs(|s| s.oled_black = Some(!oled), cx)
+                                }),
+                            ))
+                            .child(
+                                checkbox("welcome-blur", blur, "Blurred background").on_click(
+                                    cx.listener(move |t, _, _, cx| {
+                                        t.update_prefs(|s| s.blur = Some(!blur), cx)
+                                    }),
+                                ),
+                            )
+                            .when(blur, |d| {
+                                d.child(fade_in(div().child(slider.clone()), "welcome-blur-amount"))
+                            }),
                     )
                     .when(blur, |d| {
-                        d.child(fade_in(div().child(slider.clone()), "welcome-blur-amount"))
+                        d.child(fade_in(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .w(px(70.))
+                                        .text_color(c(palette().muted))
+                                        .child("Tint"),
+                                )
+                                .child(tint.clone()),
+                            "welcome-blur-tint",
+                        ))
                     }),
                 "welcome-toggles",
                 8,

@@ -179,6 +179,7 @@ static PALETTE: AtomicU8 = AtomicU8::new(0);
 static OLED: AtomicBool = AtomicBool::new(false);
 static BLUR: AtomicBool = AtomicBool::new(false);
 static BLUR_AMOUNT: AtomicU32 = AtomicU32::new(wiz_core::config::BLUR_DEFAULT);
+static BLUR_TINT: Mutex<Option<u32>> = Mutex::new(None);
 static ACCENT: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT);
 static MONOCHROME: AtomicBool = AtomicBool::new(false);
 
@@ -241,6 +242,10 @@ pub fn set_blur(on: bool) {
 
 pub fn set_blur_amount(amount: u32) {
     BLUR_AMOUNT.store(amount, Ordering::Relaxed);
+}
+
+pub fn set_blur_tint(rgb: Option<u32>) {
+    *BLUR_TINT.lock().unwrap_or_else(PoisonError::into_inner) = rgb;
 }
 
 fn blur_alpha(amount: u32, dark: bool) -> f32 {
@@ -316,8 +321,9 @@ pub fn bg() -> u32 {
 /// The fill of the window itself: the background, tinted over the desktop when blurred.
 pub fn backdrop() -> Hsla {
     if blurred() {
+        let tint = *BLUR_TINT.lock().unwrap_or_else(PoisonError::into_inner);
         with_alpha(
-            bg(),
+            tint.map_or(bg(), |rgb| mix(bg(), rgb, 0.4)),
             blur_alpha(BLUR_AMOUNT.load(Ordering::Relaxed), is_dark()),
         )
     } else {
@@ -619,6 +625,13 @@ mod tests {
         assert_eq!(backdrop().a, 0.7);
         assert_eq!(bg_fill().a, 0.);
         assert_eq!(bg(), LIGHT.bg);
+        set_blur_tint(Some(0xe5484d));
+        let tinted = backdrop();
+        assert_eq!(tinted.a, 0.7);
+        assert_eq!(tinted, with_alpha(mix(LIGHT.bg, 0xe5484d, 0.4), 0.7));
+        assert_ne!(tinted, with_alpha(LIGHT.bg, 0.7));
+        set_blur_tint(None);
+        assert_eq!(backdrop(), with_alpha(LIGHT.bg, 0.7));
         set_blur(false);
         assert_eq!(backdrop(), c(LIGHT.bg));
         assert_eq!(bg_fill(), c(LIGHT.bg));
