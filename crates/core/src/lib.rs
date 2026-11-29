@@ -5,6 +5,7 @@ pub mod config;
 pub mod docker;
 pub mod error;
 pub mod hostkey;
+pub mod import;
 pub mod os;
 pub mod privacy;
 pub mod process;

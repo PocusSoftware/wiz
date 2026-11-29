@@ -37,6 +37,7 @@ pub enum SettingsEvent {
     OpenUpdate,
     ShowWelcome,
     ShowWhatsNew,
+    Import,
     /// A message for the status line, and whether it is an error.
     Notify(String, bool),
 }
@@ -599,6 +600,12 @@ impl SettingsView {
                 controls,
             ));
         }
+        d = d.child(Self::row(
+            "Import hosts",
+            "From your SSH config, MobaXterm, a PuTTY registry export or a CSV file. You pick which hosts to add.",
+            button("s-import", "Import")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Import))),
+        ));
         let socket = self.agent_socket.read(cx).value().trim();
         let offer = self.onepassword.filter(|p| *p != socket);
         d.child(Self::row(

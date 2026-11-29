@@ -559,6 +559,52 @@ fn quick_connect_save_as_host_stores_secret(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn import_adds_new_hosts_and_keeps_passwords_out_of_hosts_toml(cx: &mut TestAppContext) {
+    use crate::dialogs::import::ImportEvent;
+    use wiz_core::import::{Source, State, parse};
+    let _g = setup();
+    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
+    secrets::unlock("masterpass1").unwrap();
+    let (root, cx) = open_root(cx);
+    let existing = test_host("tester");
+    root.update(cx, |r, cx| {
+        r.cfg.hosts.push(existing.clone());
+        r.save_config(cx);
+    });
+    let csv = format!(
+        "name,host,port,user,password\nnew,new.lan,22,deploy,importpw1\nold,{},{},{},x\n",
+        existing.host, existing.port, existing.user
+    );
+    let found = parse(Source::Csv, &csv, "me", std::slice::from_ref(&existing)).unwrap();
+    assert_eq!(found[1].state, State::Duplicate);
+    let picked: Vec<_> = found
+        .into_iter()
+        .filter(|c| c.state == State::New)
+        .collect();
+    root.update_in(cx, Workspace::open_import);
+    let dialog = root.read_with(cx, |r, _| match &r.overlay {
+        Some(Overlay::Import(d)) => d.clone(),
+        _ => panic!("import dialog not open"),
+    });
+    dialog.update(cx, |_, cx| cx.emit(ImportEvent::Import(picked)));
+    cx.run_until_parked();
+    root.read_with(cx, |r, _| {
+        assert!(r.overlay.is_none());
+        assert_eq!(r.cfg.hosts.len(), 2);
+        assert_eq!(r.cfg.hosts[1].account(), "deploy@new.lan:22");
+    });
+    assert_eq!(
+        secrets::get(Kind::Password, "deploy@new.lan:22")
+            .unwrap()
+            .map(|s| s.reveal().to_string())
+            .as_deref(),
+        Some("importpw1")
+    );
+    let toml = std::fs::read_to_string(Config::default_path().unwrap()).unwrap();
+    assert!(toml.contains("new.lan") && !toml.contains("importpw1"));
+}
+
+#[gpui::test]
 fn status_messages_hide_after_a_while(cx: &mut TestAppContext) {
     let _g = setup();
     let (root, cx) = open_root(cx);

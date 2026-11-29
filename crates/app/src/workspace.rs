@@ -7,6 +7,7 @@ mod focus;
 mod help;
 mod home;
 mod hosts;
+mod import;
 mod latency;
 mod overlays;
 mod panes;
@@ -257,6 +258,7 @@ type AfterUnlock = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Work
 enum Overlay {
     Form(Entity<HostForm>),
     Quick(Entity<QuickDialog>),
+    Import(Entity<crate::dialogs::import::ImportDialog>),
     Snippets(Entity<SnippetPicker>),
     Unlock(Entity<UnlockDialog>),
     /// A close waiting for "are you sure": tab id, the pane for a split, and whether
@@ -593,6 +595,7 @@ impl Workspace {
                     SettingsEvent::ChangeMaster => this.show_unlock(UnlockMode::Change, window, cx),
                     SettingsEvent::OpenUpdate => this.open_update(window, cx),
                     SettingsEvent::ShowWelcome => this.show_welcome(window, cx),
+                    SettingsEvent::Import => this.open_import(window, cx),
                     SettingsEvent::ShowWhatsNew => this.fetch_whats_new(true, window, cx),
                     SettingsEvent::Notify(text, error) => this.set_status(text.clone(), *error),
                 }

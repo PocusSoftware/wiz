@@ -276,6 +276,11 @@ impl Workspace {
         self.open_form(None, window, cx);
     }
 
+    fn import_first_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_intro(window, cx);
+        self.open_import(window, cx);
+    }
+
     pub(super) fn welcome_key(
         &mut self,
         key: &str,
@@ -330,6 +335,10 @@ impl Workspace {
                     .on_click(cx.listener(move |t, _, _, cx| t.welcome_go(step + 1, cx))),
                 ),
                 (true, first) => d
+                    .child(
+                        ghost_button("welcome-import", "Import hosts")
+                            .on_click(cx.listener(|t, _, w, cx| t.import_first_hosts(w, cx))),
+                    )
                     .when(first, |d| {
                         d.child(
                             ghost_button("welcome-add", "Add a host")

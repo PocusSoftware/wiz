@@ -5,6 +5,7 @@
 use gpui::{MouseButton, MouseDownEvent};
 use wiz_core::config::WindowControls;
 
+use crate::dialogs::import::ImportEvent;
 use crate::dialogs::snippets::SnippetEvent;
 
 use super::*;
@@ -162,6 +163,16 @@ impl Workspace {
                     f.clone().into_any_element(),
                     Some(Box::new(cx.listener(move |_, _, _, cx| {
                         cancel.update(cx, |_, cx| cx.emit(QuickEvent::Cancelled))
+                    }))),
+                ))
+            }
+            Overlay::Import(f) => {
+                let cancel = f.clone();
+                Some(overlay(
+                    "import",
+                    f.clone().into_any_element(),
+                    Some(Box::new(cx.listener(move |_, _, _, cx| {
+                        cancel.update(cx, |_, cx| cx.emit(ImportEvent::Cancelled))
                     }))),
                 ))
             }
