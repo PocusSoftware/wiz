@@ -1,6 +1,6 @@
 # Pushing a tag like v0.26.0 builds Wiz for macOS, Windows and Linux and opens a draft
-# release with the three files. Write the changelog in the draft and publish it: the app's
-# updater only sees published releases.
+# release with the three files. Sign them with scripts/sign.sh, write the changelog in the
+# draft and publish it: the app's updater only sees published, signed releases.
 name: Release
 
 on:

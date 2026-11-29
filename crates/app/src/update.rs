@@ -57,7 +57,7 @@ pub fn install(r: &Release) -> wiz_core::Result<()> {
     remove_any(&stage);
     std::fs::create_dir_all(&stage).map_err(cant)?;
     let file = stage.join(&r.asset.name);
-    update::download(&r.asset, &file)?;
+    update::download(r, &file)?;
     let new = platform::unpack_update(&file, &stage).map_err(|e| Error::Update(e.to_string()))?;
     swap(&target, &new).map_err(cant)?;
     remove_any(&stage);
