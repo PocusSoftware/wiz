@@ -25,6 +25,7 @@ pub const DEFAULT_SECRET_FILES: &[&str] = &[
 ];
 
 pub const BLUR_DEFAULT: u32 = 50;
+pub const TINT_DEFAULT: u32 = 40;
 
 /// Which end of the tab bar has the minimize, maximize and close buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +78,7 @@ pub struct Settings {
     pub blur: Option<bool>,
     pub blur_amount: Option<u32>,
     pub blur_tint: Option<String>,
+    pub blur_tint_amount: Option<u32>,
     /// Show each saved host's operating system logo on its card, found when connecting.
     pub show_os_logos: Option<bool>,
     /// The setting `colorful` replaced (inverted). Only read, to carry it over.
@@ -176,6 +178,7 @@ getters! {
     blur: bool = false;
     blur_amount: u32 = BLUR_DEFAULT;
     blur_tint: String = String::new();
+    blur_tint_amount: u32 = TINT_DEFAULT;
     show_os_logos: bool = true;
     show_latency: bool = false;
     show_split_button: bool = true;

@@ -295,18 +295,8 @@ impl Workspace {
                 self.update_view(*busy, error.clone(), cx),
                 Some(Box::new(cx.listener(|t, _, _, cx| t.close_update(cx)))),
             )),
-            Overlay::Welcome {
-                step,
-                back,
-                picker,
-                tint,
-                blur,
-            } => Some(
-                fade_in(
-                    self.welcome_view(*step, *back, picker, tint, blur, cx),
-                    "welcome",
-                )
-                .into_any_element(),
+            Overlay::Welcome { step, back, look } => Some(
+                fade_in(self.welcome_view(*step, *back, look, cx), "welcome").into_any_element(),
             ),
             Overlay::WhatsNew { version, notes } => Some(overlay(
                 "whats-new",
@@ -364,13 +354,9 @@ impl Workspace {
             )
         });
         let under = match &self.under {
-            Some(Overlay::Welcome {
-                step,
-                back,
-                picker,
-                tint,
-                blur,
-            }) => Some(self.welcome_view(*step, *back, picker, tint, blur, cx)),
+            Some(Overlay::Welcome { step, back, look }) => {
+                Some(self.welcome_view(*step, *back, look, cx))
+            }
             _ => None,
         };
         let mut open: Vec<AnyElement> = [

@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{Bounds, ObjectFit, canvas, img, linear_color_stop, linear_gradient};
-use wiz_core::config::{Appearance, BLUR_DEFAULT, Contrast};
+use wiz_core::config::{Appearance, BLUR_DEFAULT, Contrast, Settings, TINT_DEFAULT};
 use wiz_core::update::{CURRENT, is_newer};
 
 use super::*;
@@ -17,6 +17,13 @@ use crate::widgets::keycap;
 use crate::widgets::slider::{Slider, SliderEvent};
 
 const STEPS: usize = 5;
+
+pub(super) struct LookControls {
+    picker: Entity<AccentPicker>,
+    tint: Entity<AccentPicker>,
+    blur: Entity<Slider>,
+    tint_amount: Entity<Slider>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Intro {
@@ -184,24 +191,53 @@ impl Workspace {
             })
             .detach();
         }
-        let blur = cx.new(|_| Slider::new(crate::prefs::get().blur_amount(), BLUR_DEFAULT, 140.));
-        cx.subscribe(&blur, |t, _, ev: &SliderEvent, cx| match *ev {
-            SliderEvent::Moved(v) => {
-                set_blur_amount(v);
-                cx.refresh_windows();
-            }
-            SliderEvent::Released(v) => t.update_prefs(|s| s.blur_amount = Some(v), cx),
-        })
-        .detach();
+        let s = crate::prefs::get();
+        let blur = self.look_slider(
+            s.blur_amount(),
+            BLUR_DEFAULT,
+            set_blur_amount,
+            |s, v| s.blur_amount = Some(v),
+            cx,
+        );
+        let tint_amount = self.look_slider(
+            s.blur_tint_amount(),
+            TINT_DEFAULT,
+            set_blur_tint_amount,
+            |s, v| s.blur_tint_amount = Some(v),
+            cx,
+        );
         self.overlay = Some(Overlay::Welcome {
             step: 0,
             back: false,
-            picker,
-            tint,
-            blur,
+            look: LookControls {
+                picker,
+                tint,
+                blur,
+                tint_amount,
+            },
         });
         window.focus(&self.modal_focus, cx);
         cx.notify();
+    }
+
+    fn look_slider(
+        &mut self,
+        value: u32,
+        detent: u32,
+        preview: fn(u32),
+        save: fn(&mut Settings, u32),
+        cx: &mut Context<Self>,
+    ) -> Entity<Slider> {
+        let slider = cx.new(|_| Slider::new(value, detent, 140.));
+        cx.subscribe(&slider, move |t, _, ev: &SliderEvent, cx| match *ev {
+            SliderEvent::Moved(v) => {
+                preview(v);
+                cx.refresh_windows();
+            }
+            SliderEvent::Released(v) => t.update_prefs(|s| save(s, v), cx),
+        })
+        .detach();
+        slider
     }
 
     pub(super) fn welcome_go(&mut self, to: usize, cx: &mut Context<Self>) {
@@ -262,14 +298,12 @@ impl Workspace {
         &self,
         step: usize,
         back: bool,
-        picker: &Entity<AccentPicker>,
-        tint: &Entity<AccentPicker>,
-        blur: &Entity<Slider>,
+        look: &LookControls,
         cx: &mut Context<Self>,
     ) -> Div {
         let body = match step {
             0 => self.welcome_hello(),
-            1 => self.welcome_look(picker, tint, blur, cx),
+            1 => self.welcome_look(look, cx),
             2 => self.welcome_privacy(cx),
             3 => self.welcome_secrets(cx),
             _ => self.welcome_done(),
@@ -443,13 +477,7 @@ impl Workspace {
             ))
     }
 
-    fn welcome_look(
-        &self,
-        picker: &Entity<AccentPicker>,
-        tint: &Entity<AccentPicker>,
-        slider: &Entity<Slider>,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn welcome_look(&self, look: &LookControls, cx: &mut Context<Self>) -> Div {
         let s = crate::prefs::get();
         let oled = s.oled_black();
         let themes = [
@@ -506,6 +534,15 @@ impl Workspace {
             )
         });
         let blur = s.blur();
+        let tinted = !s.blur_tint().is_empty();
+        let labeled = |label: &'static str, control: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().w(px(70.)).text_color(c(palette().muted)).child(label))
+                .child(control)
+        };
         div()
             .flex()
             .flex_col()
@@ -534,23 +571,22 @@ impl Workspace {
                                 ),
                             )
                             .when(blur, |d| {
-                                d.child(fade_in(div().child(slider.clone()), "welcome-blur-amount"))
+                                d.child(fade_in(
+                                    div().child(look.blur.clone()),
+                                    "welcome-blur-amount",
+                                ))
                             }),
                     )
                     .when(blur, |d| {
                         d.child(fade_in(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .w(px(70.))
-                                        .text_color(c(palette().muted))
-                                        .child("Tint"),
-                                )
-                                .child(tint.clone()),
+                            labeled("Tint", look.tint.clone().into_any_element()),
                             "welcome-blur-tint",
+                        ))
+                    })
+                    .when(blur && tinted, |d| {
+                        d.child(fade_in(
+                            labeled("Strength", look.tint_amount.clone().into_any_element()),
+                            "welcome-blur-tint-amount",
                         ))
                     }),
                 "welcome-toggles",
@@ -590,7 +626,7 @@ impl Workspace {
                 9,
             ))
             .child(stagger_in(
-                div().child(picker.clone()),
+                div().child(look.picker.clone()),
                 "welcome-accent",
                 10,
             ))

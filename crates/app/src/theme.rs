@@ -180,6 +180,7 @@ static OLED: AtomicBool = AtomicBool::new(false);
 static BLUR: AtomicBool = AtomicBool::new(false);
 static BLUR_AMOUNT: AtomicU32 = AtomicU32::new(wiz_core::config::BLUR_DEFAULT);
 static BLUR_TINT: Mutex<Option<u32>> = Mutex::new(None);
+static TINT_AMOUNT: AtomicU32 = AtomicU32::new(wiz_core::config::TINT_DEFAULT);
 static ACCENT: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT);
 static MONOCHROME: AtomicBool = AtomicBool::new(false);
 
@@ -246,6 +247,10 @@ pub fn set_blur_amount(amount: u32) {
 
 pub fn set_blur_tint(rgb: Option<u32>) {
     *BLUR_TINT.lock().unwrap_or_else(PoisonError::into_inner) = rgb;
+}
+
+pub fn set_blur_tint_amount(amount: u32) {
+    TINT_AMOUNT.store(amount, Ordering::Relaxed);
 }
 
 fn blur_alpha(amount: u32, dark: bool) -> f32 {
@@ -323,7 +328,13 @@ pub fn backdrop() -> Hsla {
     if blurred() {
         let tint = *BLUR_TINT.lock().unwrap_or_else(PoisonError::into_inner);
         with_alpha(
-            tint.map_or(bg(), |rgb| mix(bg(), rgb, 0.4)),
+            tint.map_or(bg(), |rgb| {
+                mix(
+                    bg(),
+                    rgb,
+                    TINT_AMOUNT.load(Ordering::Relaxed).min(100) as f32 / 100.,
+                )
+            }),
             blur_alpha(BLUR_AMOUNT.load(Ordering::Relaxed), is_dark()),
         )
     } else {
@@ -630,6 +641,11 @@ mod tests {
         assert_eq!(tinted.a, 0.7);
         assert_eq!(tinted, with_alpha(mix(LIGHT.bg, 0xe5484d, 0.4), 0.7));
         assert_ne!(tinted, with_alpha(LIGHT.bg, 0.7));
+        set_blur_tint_amount(100);
+        assert_eq!(backdrop(), with_alpha(0xe5484d, 0.7));
+        set_blur_tint_amount(0);
+        assert_eq!(backdrop(), with_alpha(LIGHT.bg, 0.7));
+        set_blur_tint_amount(wiz_core::config::TINT_DEFAULT);
         set_blur_tint(None);
         assert_eq!(backdrop(), with_alpha(LIGHT.bg, 0.7));
         set_blur(false);

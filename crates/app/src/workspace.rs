@@ -272,9 +272,7 @@ enum Overlay {
     Welcome {
         step: usize,
         back: bool,
-        picker: Entity<crate::widgets::accent::AccentPicker>,
-        tint: Entity<crate::widgets::accent::AccentPicker>,
-        blur: Entity<crate::widgets::slider::Slider>,
+        look: welcome::LookControls,
     },
     WhatsNew {
         version: SharedString,

@@ -106,6 +106,14 @@ impl SettingsView {
                 )
                 .when(!s.blur(), |d| d.opacity(0.45)),
             )
+            .child(
+                Self::row(
+                    "Tint strength",
+                    "How strong the tint is. It snaps to the mark, the default.",
+                    self.tint_amount.clone(),
+                )
+                .when(!s.blur() || s.blur_tint().is_empty(), |d| d.opacity(0.45)),
+            )
             .child(Self::row(
                 "Window buttons",
                 "Which end of the tab bar has minimize, maximize and close.",

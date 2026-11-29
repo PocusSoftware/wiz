@@ -21,6 +21,7 @@ fn settings_defaults_and_roundtrip() {
     assert_eq!(d.accent_color(), "#3a63ec");
     assert!(!d.oled_black() && !d.blur() && !d.energy_saver());
     assert!(d.blur_tint().is_empty());
+    assert_eq!(d.blur_tint_amount(), wiz_core::config::TINT_DEFAULT);
     assert!(!d.show_latency() && d.show_split_button() && d.show_privacy_button());
 
     let s = Settings {

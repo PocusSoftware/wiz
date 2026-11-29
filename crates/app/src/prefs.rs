@@ -16,6 +16,7 @@ fn apply(s: &Settings) {
     theme::set_blur(s.blur_shown());
     theme::set_blur_amount(s.blur_amount());
     theme::set_blur_tint(theme::parse_hex(&s.blur_tint()));
+    theme::set_blur_tint_amount(s.blur_tint_amount());
     theme::set_monochrome(!s.colorful());
     theme::set_accent(theme::parse_hex(&s.accent_color()).unwrap_or(theme::DEFAULT_ACCENT));
     wiz_core::secrets::set_store(wiz_core::secrets::Store::from_setting(&s.secret_store()));

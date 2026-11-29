@@ -11,7 +11,9 @@ use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
     KeyDownEvent, PathPromptOptions, Render, SharedString, Window, div, prelude::*, px,
 };
-use wiz_core::config::{Appearance, BLUR_DEFAULT, Contrast, Settings, Snippet, WindowControls};
+use wiz_core::config::{
+    Appearance, BLUR_DEFAULT, Contrast, Settings, Snippet, TINT_DEFAULT, WindowControls,
+};
 use wiz_core::secrets::{self, Store};
 
 use crate::prefs;
@@ -108,6 +110,7 @@ pub struct SettingsView {
     accent: Entity<AccentPicker>,
     tint: Entity<AccentPicker>,
     blur: Entity<Slider>,
+    tint_amount: Entity<Slider>,
     /// Known editors that are installed (`platform::installed_editors`).
     editors: Vec<&'static str>,
     error: Option<SharedString>,
@@ -156,6 +159,8 @@ impl SettingsView {
             accent: cx.new(|cx| AccentPicker::new(Target::Accent, 20., cx)),
             tint: cx.new(|cx| AccentPicker::new(Target::BlurTint, 20., cx)),
             blur: cx.new(|_| Slider::new(prefs::get().blur_amount(), BLUR_DEFAULT, 160.)),
+            tint_amount: cx
+                .new(|_| Slider::new(prefs::get().blur_tint_amount(), TINT_DEFAULT, 160.)),
             confirm_reset: false,
             update_check: None,
             editors: crate::platform::installed_editors(),
@@ -174,6 +179,14 @@ impl SettingsView {
                 cx.refresh_windows();
             }
             SliderEvent::Released(v) => t.apply(cx, move |s| s.blur_amount = Some(v)),
+        })
+        .detach();
+        cx.subscribe(&this.tint_amount, |t, _, ev: &SliderEvent, cx| match *ev {
+            SliderEvent::Moved(v) => {
+                set_blur_tint_amount(v);
+                cx.refresh_windows();
+            }
+            SliderEvent::Released(v) => t.apply(cx, move |s| s.blur_tint_amount = Some(v)),
         })
         .detach();
         for picker in [&this.accent, &this.tint] {
@@ -224,6 +237,8 @@ impl SettingsView {
         self.tint.update(cx, |p, cx| p.load(cx));
         let amount = s.blur_amount();
         self.blur.update(cx, |b, _| b.set_value(amount));
+        let tint_amount = s.blur_tint_amount();
+        self.tint_amount.update(cx, |b, _| b.set_value(tint_amount));
     }
 
     fn sync_inputs(&mut self, cx: &mut Context<Self>) {

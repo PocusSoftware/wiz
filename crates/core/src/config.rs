@@ -7,7 +7,8 @@ mod target;
 
 pub use hosts::{AuthMethod, Config, Host};
 pub use settings::{
-    Appearance, BLUR_DEFAULT, Contrast, DEFAULT_SECRET_FILES, Settings, WindowControls,
+    Appearance, BLUR_DEFAULT, Contrast, DEFAULT_SECRET_FILES, Settings, TINT_DEFAULT,
+    WindowControls,
 };
 pub use snippets::{Snippet, Snippets};
 pub use target::parse_target;
