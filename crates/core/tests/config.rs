@@ -23,6 +23,7 @@ fn settings_defaults_and_roundtrip() {
     assert!(d.blur_tint().is_empty());
     assert_eq!(d.blur_tint_amount(), wiz_core::config::TINT_DEFAULT);
     assert!(!d.show_latency() && d.show_split_button() && d.show_privacy_button());
+    assert!(d.show_new_tab_button());
     assert!(!d.show_stats() && !d.stats_shown());
     assert!(d.stats_cpu() && d.stats_memory() && d.stats_disk());
     assert!(d.stats_network() && d.stats_uptime());

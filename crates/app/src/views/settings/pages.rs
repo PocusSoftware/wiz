@@ -180,6 +180,14 @@ impl SettingsView {
                 cx,
             ))
             .child(self.toggle(
+                "a-new-tab-btn",
+                "New tab button",
+                "Opens a terminal on this computer from the tab bar.",
+                s.show_new_tab_button(),
+                |s, v| s.show_new_tab_button = Some(v),
+                cx,
+            ))
+            .child(self.toggle(
                 "a-split-btn",
                 "Split button",
                 "Splits the terminal in front. The shortcut keeps working without it.",

@@ -94,6 +94,7 @@ pub struct Settings {
     pub stats_uptime: Option<bool>,
     /// Tab bar buttons (settings is always there).
     pub show_split_button: Option<bool>,
+    pub show_new_tab_button: Option<bool>,
     pub show_quick_connect_button: Option<bool>,
     pub show_privacy_button: Option<bool>,
     // Privacy
@@ -194,6 +195,7 @@ getters! {
     stats_network: bool = true;
     stats_uptime: bool = true;
     show_split_button: bool = true;
+    show_new_tab_button: bool = true;
     show_quick_connect_button: bool = true;
     show_privacy_button: bool = true;
     hide_sensitive: bool = false;

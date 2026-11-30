@@ -9,6 +9,7 @@ use super::*;
 
 /// Width of the hosts tab at the start of the strip.
 const HOME_W: f32 = 38.;
+const NEW_TAB_W: f32 = 28.;
 
 impl Workspace {
     pub(super) fn push_tab(
@@ -241,9 +242,11 @@ impl Workspace {
         // Share the space between the hat and the buttons on the right: tabs are 220 px
         // wide until they don't fit, then narrow down to 110 px and the strip scrolls.
         const RESERVED: f32 = HOME_W + 4. * 24. + 3. + 8. + 3. * 40. + 32.;
-        let room = f32::from(window_w) - RESERVED;
-        let tab_w = (room / self.tabs.len().max(1) as f32).clamp(110., 220.);
         let prefs = crate::prefs::get();
+        let show_new_tab = prefs.show_new_tab_button();
+        let new_tab_w = if show_new_tab { NEW_TAB_W } else { 0. };
+        let room = f32::from(window_w) - RESERVED - new_tab_w;
+        let tab_w = (room / self.tabs.len().max(1) as f32).clamp(110., 220.);
         let left = prefs.window_controls() == WindowControls::Left;
         // Where a tab starts, for the tab menu opened from the keyboard.
         let strip_x = if left { CONTROLS_W } else { 0. } + HOME_W;
@@ -452,6 +455,19 @@ impl Workspace {
                     .track_scroll(&self.tab_scroll)
                     .children(tabs),
             )
+            .children(show_new_tab.then(|| {
+                div()
+                    .flex_none()
+                    .h_full()
+                    .w(px(NEW_TAB_W))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        icon_button("new-tab", "plus", "New local terminal", palette().muted)
+                            .on_click(cx.listener(|t, _, w, cx| t.open_local_shell(None, w, cx))),
+                    )
+            }))
             .child(crate::platform::title_bar(
                 div().id("title-drag").flex_1().min_w(px(32.)).h_full(),
             ))
