@@ -160,7 +160,7 @@ impl Workspace {
                 Ok(shell) => {
                     // Point the pane at the new connection.
                     if let Some(pane) = this.pane_of(&view) {
-                        pane.conn = conn.clone();
+                        pane.conn = Some(conn.clone());
                         pane.password = password.clone();
                     }
                     view.update(cx, |v, cx| v.attach(shell, password.clone(), cx))
@@ -189,7 +189,8 @@ impl Workspace {
     }
 
     fn connection_dropped(&mut self, view: &gpui::WeakEntity<TerminalView>) -> bool {
-        self.pane_of(view).is_some_and(|p| p.conn.is_closed())
+        self.pane_of(view)
+            .is_some_and(|p| p.conn.as_ref().is_some_and(|c| c.is_closed()))
     }
 
     fn try_reattach(

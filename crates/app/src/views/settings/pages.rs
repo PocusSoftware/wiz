@@ -154,8 +154,8 @@ impl SettingsView {
             .child(self.toggle(
                 "a-energy",
                 "Energy saver",
-                "Turns off animations, blur and the latency display, and reloads \
-                 Docker and logs less often. Those settings stay as they are.",
+                "Turns off animations, blur, the latency display and server stats, and \
+                 reloads Docker and logs less often. Those settings stay as they are.",
                 s.energy_saver(),
                 |s, v| s.energy_saver = Some(v),
                 cx,
@@ -534,17 +534,72 @@ impl SettingsView {
     }
 
     fn experimental_page(&self, s: &Settings, cx: &mut Context<Self>) -> gpui::Div {
-        div().flex().flex_col().child(self.stepper(
-            "x-splits",
-            "Terminals per tab",
-            "Most split terminals in one tab. Panes go in a grid and get \
+        div()
+            .flex()
+            .flex_col()
+            .child(self.stepper(
+                "x-splits",
+                "Terminals per tab",
+                "Most split terminals in one tab. Panes go in a grid and get \
                  small quickly, and each one is its own connection. Tabs \
                  already open keep their panes.",
-            s.max_splits(),
-            (2, 16, 1),
-            "",
-            |s, v| s.max_splits = Some(v),
-            cx,
-        ))
+                s.max_splits(),
+                (2, 16, 1),
+                "",
+                |s, v| s.max_splits = Some(v),
+                cx,
+            ))
+            .child(self.toggle(
+                "x-stats",
+                "Server stats",
+                "A bar under the terminal in front with its server's CPU, memory, disk, \
+                 network and uptime. Linux, macOS and BSD servers, nothing is installed on them.",
+                s.show_stats(),
+                |s, v| s.show_stats = Some(v),
+                cx,
+            ))
+            .children(
+                [
+                    (
+                        "x-stats-cpu",
+                        "CPU",
+                        "How busy the processor is.",
+                        s.stats_cpu(),
+                        (|s, v| s.stats_cpu = Some(v)) as fn(&mut Settings, bool),
+                    ),
+                    (
+                        "x-stats-memory",
+                        "Memory",
+                        "Memory in use out of all of it.",
+                        s.stats_memory(),
+                        |s, v| s.stats_memory = Some(v),
+                    ),
+                    (
+                        "x-stats-disk",
+                        "Disk",
+                        "Space used on /. Read once a minute.",
+                        s.stats_disk(),
+                        |s, v| s.stats_disk = Some(v),
+                    ),
+                    (
+                        "x-stats-network",
+                        "Network",
+                        "Download and upload per second.",
+                        s.stats_network(),
+                        |s, v| s.stats_network = Some(v),
+                    ),
+                    (
+                        "x-stats-uptime",
+                        "Uptime",
+                        "How long the server has been running.",
+                        s.stats_uptime(),
+                        |s, v| s.stats_uptime = Some(v),
+                    ),
+                ]
+                .map(|(id, label, desc, on, set)| {
+                    self.toggle(id, label, desc, on, set, cx)
+                        .when(!s.show_stats(), |d| d.opacity(0.45))
+                }),
+            )
     }
 }

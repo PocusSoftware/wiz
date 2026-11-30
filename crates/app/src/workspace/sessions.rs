@@ -57,32 +57,13 @@ impl Workspace {
                         }
                         v
                     });
-                    this.watch_terminal(&view, window, cx);
                     let pane = Pane {
                         view,
-                        conn,
+                        conn: Some(conn),
                         account,
                         password,
                     };
-                    let target =
-                        split_into.and_then(|id| this.tabs.iter().position(|t| t.id == id));
-                    // A tab that filled up while connecting gets a tab of its own instead.
-                    if let Some(ix) = target
-                        && let TabKind::Terminal(t) = &mut this.tabs[ix].kind
-                        && t.panes.len() < split::max_panes()
-                    {
-                        t.panes.push(PaneView::Shell(pane));
-                        t.focused = t.panes.len() - 1;
-                        this.select_tab(ix, window, cx);
-                        return;
-                    }
-                    this.push_tab(
-                        label,
-                        TabKind::Terminal(TermTab::new(vec![PaneView::Shell(pane)])),
-                        None,
-                        window,
-                        cx,
-                    );
+                    this.add_shell_pane(label, pane, split_into, window, cx);
                 }
                 Err(e) => {
                     this.set_status(format!("{label}: {e}"), true);
@@ -92,6 +73,65 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// Open a shell on this computer as a new tab, or as a new pane of tab `split_into`.
+    pub(super) fn open_local_shell(
+        &mut self,
+        split_into: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let r = runtime::spawn(wiz_core::local::open_shell(100, 30)).await;
+            this.update_in(cx, |this, window, cx| match r {
+                Ok(shell) => {
+                    let view = cx.new(|cx| TerminalView::new(shell, None, cx));
+                    let pane = Pane {
+                        view,
+                        conn: None,
+                        account: String::new(),
+                        password: None,
+                    };
+                    this.add_shell_pane("Local".into(), pane, split_into, window, cx);
+                }
+                Err(e) => {
+                    this.set_status(format!("Local terminal: {e}"), true);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn add_shell_pane(
+        &mut self,
+        label: String,
+        pane: Pane,
+        split_into: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.watch_terminal(&pane.view, window, cx);
+        let target = split_into.and_then(|id| self.tabs.iter().position(|t| t.id == id));
+        // A tab that filled up while connecting gets a tab of its own instead.
+        if let Some(ix) = target
+            && let TabKind::Terminal(t) = &mut self.tabs[ix].kind
+            && t.panes.len() < split::max_panes()
+        {
+            t.panes.push(PaneView::Shell(pane));
+            t.focused = t.panes.len() - 1;
+            self.select_tab(ix, window, cx);
+            return;
+        }
+        self.push_tab(
+            label,
+            TabKind::Terminal(TermTab::new(vec![PaneView::Shell(pane)])),
+            None,
+            window,
+            cx,
+        );
     }
 
     /// A Docker tab for the host.

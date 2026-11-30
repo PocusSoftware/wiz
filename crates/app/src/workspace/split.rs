@@ -186,17 +186,16 @@ impl Workspace {
         let Some(pane) = t.focused_shell() else {
             return;
         };
-        if pane.conn.is_closed() {
+        let Some(conn) = pane.conn.clone() else {
+            let id = *id;
+            return self.open_local_shell(Some(id), window, cx);
+        };
+        if conn.is_closed() {
             self.set_status("The connection for this pane has closed.", true);
             cx.notify();
             return;
         }
-        let (id, label, conn, pw) = (
-            *id,
-            label.to_string(),
-            pane.conn.clone(),
-            pane.password.clone(),
-        );
+        let (id, label, pw) = (*id, label.to_string(), pane.password.clone());
         self.spawn_shell(label, conn, pw, None, Some(id), window, cx);
     }
 
@@ -221,6 +220,15 @@ impl Workspace {
         }
     }
 
+    pub(super) fn split_local_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
+            return;
+        }
+        if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
+            self.open_local_shell(Some(id), window, cx);
+        }
+    }
+
     /// The active tab's id, and the host, connection and password of its focused shell,
     /// when there is room for another pane and the connection is still open.
     fn focused_host(
@@ -240,7 +248,8 @@ impl Workspace {
             return None;
         };
         let pane = t.focused_shell()?;
-        if pane.conn.is_closed() {
+        let conn = pane.conn.clone()?;
+        if conn.is_closed() {
             self.set_status("The connection for this pane has closed.", true);
             cx.notify();
             return None;
@@ -249,7 +258,7 @@ impl Workspace {
             Some(h) => h.clone(),
             None => self.quick.get(&pane.account)?.0.clone(),
         };
-        Some((*id, host, pane.conn.clone(), pane.password.clone()))
+        Some((*id, host, conn, pane.password.clone()))
     }
 
     /// Connect saved host `host` and open `what` for it as a new pane of the active tab.
@@ -607,6 +616,8 @@ impl Workspace {
                     }
                 }),
             );
+        let cols = t.layout.len() as f32;
+        let free = self.content_width() - 5. * (cols - 1.);
         for (ci, col) in t.layout.iter().enumerate() {
             if ci > 0 {
                 row = row.child(self.divider(Divider::Col(ci - 1), cx));
@@ -631,6 +642,11 @@ impl Workspace {
                 if let Some(p) = t.panes.get(i) {
                     column = column.child(
                         self.pane(tab_ix, i, p, i == t.focused, cx)
+                            .children(
+                                p.shell()
+                                    .and_then(|s| s.conn.as_ref())
+                                    .and_then(|c| self.pane_stats_bar(c, free * col_share)),
+                            )
                             .flex_basis(gpui::relative(share))
                             .flex_shrink(1.)
                             .min_h_0(),

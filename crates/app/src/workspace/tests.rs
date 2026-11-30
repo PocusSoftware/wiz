@@ -1271,6 +1271,28 @@ fn files_open_beside_the_shell(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(unix)]
+#[gpui::test]
+fn a_local_terminal_opens_as_a_tab_and_beside_itself(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, |r, w, cx| r.open_local_shell(None, w, cx));
+    wait(cx, &root, "a local terminal tab", |r, _| r.tabs.len() == 1);
+    root.update_in(cx, Workspace::split_local_shell);
+    wait(cx, &root, "a second local pane", |r, _| {
+        term(r).is_some_and(|t| t.panes.len() == 2)
+    });
+    root.read_with(cx, |r, _| {
+        let t = term(r).unwrap();
+        assert!(
+            t.panes
+                .iter()
+                .all(|p| p.shell().is_some_and(|s| s.conn.is_none()))
+        );
+        assert_eq!(t.focused, 1);
+    });
+}
+
 #[gpui::test]
 fn local_docker_opens_beside_the_shell(cx: &mut TestAppContext) {
     let _g = setup();

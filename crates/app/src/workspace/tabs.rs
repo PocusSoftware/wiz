@@ -641,7 +641,18 @@ impl Workspace {
             _ => return self.home_view(width, cx),
         }
         match self.tabs.get(self.active).map(|t| &t.kind) {
-            Some(TabKind::Terminal(t)) if t.panes.len() == 1 => t.panes[0].element(),
+            Some(TabKind::Terminal(t)) if t.panes.len() == 1 => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().child(t.panes[0].element()))
+                .children(
+                    t.panes[0]
+                        .shell()
+                        .and_then(|s| s.conn.as_ref())
+                        .and_then(|c| self.pane_stats_bar(c, self.content_width())),
+                )
+                .into_any_element(),
             Some(TabKind::Terminal(t)) => self.split_view(t, cx),
             Some(TabKind::Docker(v)) => v.clone().into_any_element(),
             Some(TabKind::Sftp(v)) => v.clone().into_any_element(),

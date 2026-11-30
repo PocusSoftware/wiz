@@ -64,8 +64,8 @@ pub struct Settings {
     pub terminal_font: Option<String>,
     pub terminal_font_size: Option<f32>,
     pub animations: Option<bool>,
-    /// Turns off animations, blur and the latency display, and reloads Docker and logs
-    /// less often, without changing those settings.
+    /// Turns off animations, blur, the latency display and server stats, and reloads Docker
+    /// and logs less often, without changing those settings.
     pub energy_saver: Option<bool>,
     /// The accent color and colored icons and status dots. Off is the gray and white theme.
     pub colorful: Option<bool>,
@@ -86,6 +86,12 @@ pub struct Settings {
     pub monochrome_icons: Option<bool>,
     /// Show the round trip to the server of the focused terminal in the tab bar.
     pub show_latency: Option<bool>,
+    pub show_stats: Option<bool>,
+    pub stats_cpu: Option<bool>,
+    pub stats_memory: Option<bool>,
+    pub stats_disk: Option<bool>,
+    pub stats_network: Option<bool>,
+    pub stats_uptime: Option<bool>,
     /// Tab bar buttons (settings is always there).
     pub show_split_button: Option<bool>,
     pub show_quick_connect_button: Option<bool>,
@@ -181,6 +187,12 @@ getters! {
     blur_tint_amount: u32 = TINT_DEFAULT;
     show_os_logos: bool = true;
     show_latency: bool = false;
+    show_stats: bool = false;
+    stats_cpu: bool = true;
+    stats_memory: bool = true;
+    stats_disk: bool = true;
+    stats_network: bool = true;
+    stats_uptime: bool = true;
     show_split_button: bool = true;
     show_quick_connect_button: bool = true;
     show_privacy_button: bool = true;
@@ -230,6 +242,10 @@ impl Settings {
 
     pub fn latency_shown(&self) -> bool {
         self.show_latency() && !self.energy_saver()
+    }
+
+    pub fn stats_shown(&self) -> bool {
+        self.show_stats() && !self.energy_saver()
     }
 
     pub fn blur_shown(&self) -> bool {

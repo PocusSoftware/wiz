@@ -19,7 +19,7 @@ impl Workspace {
                 .panes
                 .get(t.focused)
                 .and_then(PaneView::shell)
-                .map(|p| p.conn.clone()),
+                .and_then(|p| p.conn.clone()),
             _ => None,
         }
     }

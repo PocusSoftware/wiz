@@ -15,6 +15,7 @@ mod reconnect;
 mod sessions;
 mod snippets;
 mod split;
+mod stats;
 mod tab_menu;
 mod tabs;
 #[cfg(test)]
@@ -148,7 +149,8 @@ struct Pending {
 /// be on different servers.
 struct Pane {
     view: Entity<TerminalView>,
-    conn: Arc<Connection>,
+    /// `None` for a shell on this computer.
+    conn: Option<Arc<Connection>>,
     /// Which host `conn` belongs to, so a lost terminal can reconnect.
     account: String,
     password: Option<Secret>,
@@ -341,6 +343,7 @@ pub struct Workspace {
     code_tx: UnboundedSender<CodeRequest>,
     /// Round trip in ms to the server of the terminal in front (`latency`).
     latency: Option<u32>,
+    stats: Vec<stats::ServerStats>,
     status: Option<(SharedString, bool)>,
     /// Bumped by every `set_status`, so a hide timer only clears the message it was set for.
     status_seq: u64,
@@ -431,6 +434,7 @@ impl Workspace {
         })
         .detach();
         Self::watch_latency(window, cx);
+        Self::watch_stats(window, cx);
         Self::follow_system_look(window, cx);
         let search = cx.new(|cx| {
             let mut t = TextInput::new("Search or user@host", false, cx);
@@ -488,6 +492,7 @@ impl Workspace {
             code: None,
             code_tx,
             latency: None,
+            stats: Vec::new(),
             status,
             status_seq: 0,
             status_timer: 0,

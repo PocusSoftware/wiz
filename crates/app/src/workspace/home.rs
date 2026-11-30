@@ -236,7 +236,20 @@ impl Workspace {
                     .flex_col()
                     .children(rows),
             )
-            .child(self.local_row(cx));
+            .child(self.local_row(
+                "local-terminal",
+                "terminal",
+                "Local terminal",
+                |t, w, cx| t.open_local_shell(None, w, cx),
+                cx,
+            ))
+            .child(self.local_row(
+                "local-docker",
+                "container",
+                "Local Docker",
+                |t, w, cx| t.open_local_docker(None, w, cx),
+                cx,
+            ));
 
         div()
             .id("home")
@@ -467,9 +480,17 @@ impl Workspace {
             })
     }
 
-    /// The computer Wiz runs on, for its Docker containers, at the bottom of the list.
-    fn local_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        keyboard(div().id("local-docker"))
+    /// A row for the computer Wiz runs on (its shell, its Docker containers), at the bottom of
+    /// the list.
+    fn local_row(
+        &self,
+        id: &'static str,
+        icon_name: &'static str,
+        label: &'static str,
+        open: fn(&mut Self, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        keyboard(div().id(id))
             .m_1()
             .h(px(36.))
             .px_2()
@@ -481,13 +502,13 @@ impl Workspace {
             .border_color(gpui::transparent_black())
             .cursor_pointer()
             .hover(|s| s.bg(c(palette().hover)))
-            .on_click(cx.listener(|t, _, w, cx| t.open_local_docker(None, w, cx)))
-            .child(icon("container", 16., palette().muted))
+            .on_click(cx.listener(move |t, _, w, cx| open(t, w, cx)))
+            .child(icon(icon_name, 16., palette().muted))
             .child(
                 div()
                     .flex_1()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Local Docker"),
+                    .child(label),
             )
     }
 }

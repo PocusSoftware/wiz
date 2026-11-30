@@ -23,6 +23,9 @@ fn settings_defaults_and_roundtrip() {
     assert!(d.blur_tint().is_empty());
     assert_eq!(d.blur_tint_amount(), wiz_core::config::TINT_DEFAULT);
     assert!(!d.show_latency() && d.show_split_button() && d.show_privacy_button());
+    assert!(!d.show_stats() && !d.stats_shown());
+    assert!(d.stats_cpu() && d.stats_memory() && d.stats_disk());
+    assert!(d.stats_network() && d.stats_uptime());
 
     let s = Settings {
         hide_sensitive: Some(true),
@@ -58,17 +61,18 @@ fn settings_defaults_and_roundtrip() {
 fn energy_saver_overrides_without_changing_the_saved_settings() {
     let mut s = Settings {
         show_latency: Some(true),
+        show_stats: Some(true),
         blur: Some(true),
         docker_refresh_secs: Some(3),
         log_refresh_secs: Some(1),
         ..Default::default()
     };
-    assert!(s.animate() && s.latency_shown() && s.blur_shown());
+    assert!(s.animate() && s.latency_shown() && s.blur_shown() && s.stats_shown());
     assert_eq!((s.docker_poll_secs(), s.log_poll_secs()), (3, 1));
     s.energy_saver = Some(true);
-    assert!(!s.animate() && !s.latency_shown() && !s.blur_shown());
+    assert!(!s.animate() && !s.latency_shown() && !s.blur_shown() && !s.stats_shown());
     assert_eq!((s.docker_poll_secs(), s.log_poll_secs()), (15, 5));
-    assert!(s.animations() && s.show_latency() && s.blur());
+    assert!(s.animations() && s.show_latency() && s.blur() && s.show_stats());
     s.docker_refresh_secs = Some(30);
     assert_eq!(s.docker_poll_secs(), 30);
 }

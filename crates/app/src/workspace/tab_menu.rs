@@ -179,7 +179,10 @@ impl Workspace {
             return;
         };
         let command = pane.view.read(cx).command.clone();
-        let (label, conn, password) = (label.to_string(), pane.conn.clone(), pane.password.clone());
+        let Some(conn) = pane.conn.clone() else {
+            return self.open_local_shell(None, window, cx);
+        };
+        let (label, password) = (label.to_string(), pane.password.clone());
         self.open_shell(label, conn, password, command, window, cx);
     }
 
@@ -472,7 +475,23 @@ impl Workspace {
             t.close_tab_menu(w, cx);
             t.split_local_docker(w, cx);
         }));
-        let mut items = vec![same.into_any_element(), local.into_any_element()];
+        let terminal = Self::split_row(
+            "sm-local-terminal",
+            icon("terminal", 14., palette().muted),
+            "Local terminal".into(),
+            None,
+            SharedString::default(),
+            [],
+        )
+        .on_click(cx.listener(|t, _, w, cx| {
+            t.close_tab_menu(w, cx);
+            t.split_local_shell(w, cx);
+        }));
+        let mut items = vec![
+            same.into_any_element(),
+            terminal.into_any_element(),
+            local.into_any_element(),
+        ];
         if !self.cfg.hosts.is_empty() {
             items.push(
                 div()

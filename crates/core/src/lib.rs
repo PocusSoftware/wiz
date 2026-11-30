@@ -6,6 +6,7 @@ pub mod docker;
 pub mod error;
 pub mod hostkey;
 pub mod import;
+pub mod local;
 pub mod os;
 pub mod privacy;
 pub mod process;
@@ -13,6 +14,7 @@ pub mod rsync;
 pub mod secrets;
 pub mod session;
 pub mod sftp;
+pub mod stats;
 pub mod terminal;
 pub mod update;
 
