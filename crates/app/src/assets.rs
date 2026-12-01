@@ -30,6 +30,7 @@ icons!(
     "logs",
     "container",
     "server",
+    "monitor",
     "key",
     "folder",
     "minus",

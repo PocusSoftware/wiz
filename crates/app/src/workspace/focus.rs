@@ -87,6 +87,15 @@ impl Workspace {
                 cx.stop_propagation();
                 return;
             }
+            Some(Overlay::ConfirmStopDesktop(_)) => {
+                match key {
+                    "enter" => self.answer_stop_desktop(true, window, cx),
+                    "escape" => self.answer_stop_desktop(false, window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                return;
+            }
             Some(Overlay::ConfirmClose(..)) => {
                 match key {
                     "enter" => self.answer_close(true, window, cx),

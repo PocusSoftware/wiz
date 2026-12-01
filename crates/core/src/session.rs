@@ -316,6 +316,18 @@ impl Connection {
         Ok(())
     }
 
+    /// A byte stream to the Unix socket at `path` on the server (`direct-streamlocal`).
+    pub async fn open_socket(
+        &self,
+        path: &str,
+    ) -> Result<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static> {
+        Ok(self
+            .handle
+            .channel_open_direct_streamlocal(path)
+            .await?
+            .into_stream())
+    }
+
     /// Run a command without a PTY and collect its output.
     pub async fn exec(&self, command: &str) -> Result<ExecOutput> {
         let mut ch = self.handle.channel_open_session().await?;

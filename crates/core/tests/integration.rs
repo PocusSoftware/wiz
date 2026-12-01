@@ -966,3 +966,83 @@ async fn a_signal_ends_the_sessions_command() {
     assert!(ended.is_ok(), "the command kept running");
     assert!(!c.is_closed());
 }
+
+#[tokio::test]
+async fn a_desktop_starts_once_shows_resizes_and_stops() {
+    use wiz_core::desktop::{self, Event, Input};
+    gate!();
+    let d = tempfile::tempdir().unwrap();
+    let c = Connection::connect(
+        &host(2222, AuthMethod::Password),
+        &Credentials::Password(Secret::new("hunter2").unwrap()),
+        verifier(&d, Arc::new(TrustAll)),
+    )
+    .await
+    .unwrap();
+    desktop::stop(&c).await.unwrap();
+    let socket = desktop::start(&c, 640, 480).await.unwrap();
+    assert!(socket.ends_with("/.cache/wiz-desktop/vnc.sock"), "{socket}");
+    // A second start finds the one running.
+    assert_eq!(desktop::start(&c, 800, 600).await.unwrap(), socket);
+    // Nothing listens on TCP for it.
+    let tcp = c.exec("netstat -ltn").await.unwrap().stdout_str();
+    assert!(!tcp.contains(":59"), "{tcp}");
+
+    let mut desk = desktop::open(&c, &socket).await.unwrap();
+    let wait_frame = async |desk: &mut desktop::Desktop| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match desk.events.recv().await {
+                    Some(Event::Frame) => return,
+                    Some(Event::Closed(e)) => panic!("closed: {e:?}"),
+                    None => panic!("closed"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("no frame");
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            wait_frame(&mut desk).await;
+            let f = desk.frame.lock().unwrap();
+            assert_eq!((f.width, f.height), (640, 480));
+            if f.pixels.chunks(4).all(|p| p[3] == 255) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("never drawn in full");
+    desk.input
+        .send(Input::Resize {
+            width: 800,
+            height: 600,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            wait_frame(&mut desk).await;
+            let f = desk.frame.lock().unwrap();
+            if (f.width, f.height) == (800, 600) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("not resized");
+
+    drop(desk);
+    desktop::stop(&c).await.unwrap();
+    let left = c
+        .exec("ls ~/.cache/wiz-desktop; pgrep Xvnc || echo none")
+        .await
+        .unwrap()
+        .stdout_str();
+    assert!(
+        !left.contains("vnc.sock") && left.contains("none"),
+        "{left}"
+    );
+}

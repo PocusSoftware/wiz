@@ -138,7 +138,10 @@ impl Workspace {
                         action("d-docker", "container", "Docker containers", false).on_click(
                             cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Docker, w, cx)),
                         ),
-                    ),
+                    )
+                    .child(action("d-desktop", "monitor", "Desktop", false).on_click(
+                        cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Desktop, w, cx)),
+                    )),
             )
             .when(!open.is_empty(), |d| {
                 d.child(heading("Open now"))
@@ -155,6 +158,7 @@ impl Workspace {
         let kind = match tab.kind {
             TabKind::Terminal(_) => "terminal",
             TabKind::Docker(_) => "container",
+            TabKind::Desktop(_) => "monitor",
             TabKind::Sftp(_) => "folder",
             TabKind::Logs(_) => "logs",
         };

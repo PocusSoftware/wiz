@@ -238,11 +238,55 @@ impl Workspace {
                     )),
                 ))
             }
+            &Overlay::ConfirmStopDesktop(id) => {
+                let tab = self.tabs.iter().find(|t| t.id == id)?;
+                Some(overlay(
+                    "confirm-stop-desktop",
+                    div()
+                        .w(px(340.))
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .rounded(px(3.))
+                        .bg(c(palette().elevated))
+                        .border_1()
+                        .border_color(c(palette().border))
+                        .child(div().text_sm().child(format!(
+                            "Stop {}?",
+                            privacy::redact(tab.name.as_ref().unwrap_or(&tab.label))
+                        )))
+                        .child(div().text_color(c(palette().muted)).child(
+                            "Every program open on the desktop closes. Closing the tab instead \
+                             keeps it running.",
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(button("stop-desk-no", "Cancel").on_click(
+                                    cx.listener(|t, _, w, cx| t.answer_stop_desktop(false, w, cx)),
+                                ))
+                                .child(primary_button("stop-desk-yes", "Stop").on_click(
+                                    cx.listener(|t, _, w, cx| t.answer_stop_desktop(true, w, cx)),
+                                )),
+                        )
+                        .into_any_element(),
+                    Some(Box::new(
+                        cx.listener(|t, _, w, cx| t.answer_stop_desktop(false, w, cx)),
+                    )),
+                ))
+            }
             &Overlay::ConfirmClose(id, pane, dont_ask) => {
                 let tab = self.tabs.iter().find(|t| t.id == id)?;
-                let what = match pane {
-                    Some(_) => "this terminal pane",
-                    None => "this tab",
+                let body = match (pane, &tab.kind) {
+                    (Some(_), _) => "Closing this terminal pane ends its session.",
+                    (None, TabKind::Desktop(_)) => {
+                        "Closing this tab disconnects. The desktop keeps running on the server \
+                         until you stop it from the tab menu."
+                    }
+                    (None, _) => "Closing this tab ends its session.",
                 };
                 Some(overlay(
                     "confirm",
@@ -261,11 +305,7 @@ impl Workspace {
                                 .text_sm()
                                 .child(format!("Close {}?", privacy::redact(&tab.label))),
                         )
-                        .child(
-                            div()
-                                .text_color(c(palette().muted))
-                                .child(format!("Closing {what} ends its session.")),
-                        )
+                        .child(div().text_color(c(palette().muted)).child(body))
                         .child(
                             div()
                                 .flex()

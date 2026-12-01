@@ -54,6 +54,7 @@ use crate::dialogs::unlock::{UnlockDialog, UnlockEvent, UnlockMode};
 use crate::privacy;
 use crate::runtime;
 use crate::theme::*;
+use crate::views::desktop::DesktopView;
 use crate::views::docker::{DockerEvent, DockerView};
 use crate::views::logs::LogView;
 use crate::views::settings::{SettingsEvent, SettingsView};
@@ -217,6 +218,7 @@ impl Live {
 enum Open {
     Shell,
     Docker,
+    Desktop,
     Sftp,
     /// Connect a host and attach it to one pane of an open SFTP tab.
     SftpSource(gpui::WeakEntity<SftpView>, SftpSide),
@@ -234,6 +236,7 @@ enum Open {
 enum TabKind {
     Terminal(TermTab),
     Docker(Entity<DockerView>),
+    Desktop(Entity<DesktopView>),
     Sftp(Entity<SftpView>),
     Logs(Entity<LogView>),
 }
@@ -269,6 +272,8 @@ enum Overlay {
     ConfirmClose(u64, Option<usize>, bool),
     /// A host delete waiting for "are you sure": index into the host list.
     ConfirmDelete(usize),
+    /// Stopping the desktop of the tab with this id, waiting for "are you sure".
+    ConfirmStopDesktop(u64),
     Help,
     Update {
         busy: bool,
@@ -388,7 +393,7 @@ impl Workspace {
             match &tab.kind {
                 TabKind::Docker(v) => v.update(cx, |v, cx| v.set_active(active, cx)),
                 TabKind::Logs(v) => v.update(cx, |v, cx| v.set_active(active, cx)),
-                TabKind::Terminal(_) | TabKind::Sftp(_) => {}
+                TabKind::Terminal(_) | TabKind::Sftp(_) | TabKind::Desktop(_) => {}
             }
         }
     }

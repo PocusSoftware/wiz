@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 alacritty_terminal = { version = "0.26.0", default-features = false }
 gpui = { package = "gpui-fast", version = "=0.1.20" }
+image = { version = "0.25.10", default-features = false }
 # font-kit is the macOS text system; without it no text is drawn.
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.20", features = ["font-kit"] }
 jiff = "1.0.3"

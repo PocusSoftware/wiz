@@ -2,6 +2,7 @@
 //! No UI dependency, builds with Command Line Tools only.
 
 pub mod config;
+pub mod desktop;
 pub mod docker;
 pub mod error;
 pub mod hostkey;

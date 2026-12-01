@@ -70,6 +70,10 @@ impl Workspace {
                 let h = v.read(cx).focus_handle(cx);
                 window.focus(&h, cx)
             }
+            TabKind::Desktop(v) => {
+                let h = v.read(cx).focus_handle(cx);
+                window.focus(&h, cx)
+            }
             _ => window.focus(&self.focus, cx),
         }
         cx.notify();
@@ -160,7 +164,7 @@ impl Workspace {
                 PaneView::Shell(_) => true,
                 PaneView::View(tab) => Self::holds_session(tab, cx),
             }),
-            TabKind::Sftp(_) => true,
+            TabKind::Sftp(_) | TabKind::Desktop(_) => true,
             TabKind::Docker(v) => v.read(cx).is_remote(),
             TabKind::Logs(_) => false,
         }
@@ -270,6 +274,7 @@ impl Workspace {
             let tab_icon = match tab.kind {
                 TabKind::Terminal(_) => "terminal",
                 TabKind::Docker(_) => "container",
+                TabKind::Desktop(_) => "monitor",
                 TabKind::Sftp(_) => "folder",
                 TabKind::Logs(_) => "logs",
             };
@@ -673,6 +678,7 @@ impl Workspace {
                 .into_any_element(),
             Some(TabKind::Terminal(t)) => self.split_view(t, cx),
             Some(TabKind::Docker(v)) => v.clone().into_any_element(),
+            Some(TabKind::Desktop(v)) => v.clone().into_any_element(),
             Some(TabKind::Sftp(v)) => v.clone().into_any_element(),
             Some(TabKind::Logs(v)) => v.clone().into_any_element(),
             None => div()

@@ -62,6 +62,8 @@ pub enum Error {
     WrongMasterPassword,
     #[error("secrets file: {0}")]
     Vault(String),
+    #[error("{0}")]
+    Desktop(String),
     #[error("remote command failed: {0}")]
     Remote(String),
 }

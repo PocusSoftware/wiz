@@ -175,6 +175,24 @@ impl Workspace {
         );
     }
 
+    /// The host's remote desktop, as a tab of its own.
+    pub(super) fn open_desktop(
+        &mut self,
+        host: &Host,
+        conn: Arc<Connection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| DesktopView::new(conn, window, cx));
+        self.push_tab(
+            format!("{} · desktop", host.name),
+            TabKind::Desktop(view),
+            Some(host.account()),
+            window,
+            cx,
+        );
+    }
+
     /// Add `kind` as a new pane of terminal tab `split_into` when it has room, else as a tab.
     fn push_or_split(
         &mut self,

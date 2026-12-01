@@ -64,6 +64,7 @@ impl PaneView {
                     .track_focus(&t.focus)
                     .child(v.clone())
                     .into_any_element(),
+                TabKind::Desktop(v) => v.clone().into_any_element(),
                 TabKind::Sftp(v) => v.clone().into_any_element(),
                 TabKind::Logs(v) => v.clone().into_any_element(),
             },

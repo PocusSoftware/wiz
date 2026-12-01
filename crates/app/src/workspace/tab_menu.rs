@@ -286,6 +286,26 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Answer "Stop the desktop?": stop it on the server when `yes`, and close the dialog.
+    pub(super) fn answer_stop_desktop(
+        &mut self,
+        yes: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Overlay::ConfirmStopDesktop(id)) = self.overlay else {
+            return;
+        };
+        self.overlay = None;
+        if yes
+            && let Some(TabKind::Desktop(v)) =
+                self.tabs.iter().find(|t| t.id == id).map(|t| &t.kind)
+        {
+            v.update(cx, DesktopView::stop);
+        }
+        self.select_tab(self.active, window, cx);
+    }
+
     /// The signals the tab menu offers for the focused remote shell of tab `id`. They reach
     /// the session's own process (the login shell or the tab's command).
     fn signal_menu(&self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
@@ -345,6 +365,18 @@ impl Workspace {
                     t.duplicate_tab(id, w, cx);
                 },
             )));
+        }
+        if matches!(tab.kind, TabKind::Desktop(_)) {
+            items.push(
+                Self::menu_item("tm-stop-desktop", "Stop desktop").on_click(cx.listener(
+                    move |t, _, w, cx| {
+                        t.tab_menu = None;
+                        t.overlay = Some(Overlay::ConfirmStopDesktop(id));
+                        w.focus(&t.focus, cx);
+                        cx.notify();
+                    },
+                )),
+            );
         }
         if let TabKind::Terminal(t) = &tab.kind
             && t.focused_shell().is_some_and(|p| p.conn.is_some())
@@ -437,6 +469,7 @@ impl Workspace {
             open("hm-docker", "container", "Docker containers", || {
                 Open::Docker
             }),
+            open("hm-desktop", "monitor", "Desktop", || Open::Desktop),
             div()
                 .my_1()
                 .h(px(1.))

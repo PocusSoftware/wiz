@@ -1761,7 +1761,7 @@ fn host_list_menus(cx: &mut TestAppContext) {
     assert_eq!(menu(cx), None);
     // Its pin item pins the host and closes the menu.
     right_click(cx, 90.);
-    cx.simulate_click(gpui::point(px(130.), px(202.)), gpui::Modifiers::default());
+    cx.simulate_click(gpui::point(px(130.), px(230.)), gpui::Modifiers::default());
     cx.run_until_parked();
     assert!(root.read_with(cx, |r, _| r.hosts_menu.is_none() && r.cfg.hosts[0].pinned));
     // Below the hosts it only adds a host.
@@ -1927,4 +1927,88 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
     assert_eq!(again.tabs.len(), 1);
     assert_eq!(again.tabs[0].name.as_deref(), Some("build"));
     assert!(again.tabs[0].panes[0].content.contains("before the update"));
+}
+
+#[gpui::test]
+fn stopping_a_desktop_asks_first_then_ends_it_on_the_server(cx: &mut TestAppContext) {
+    let _g = setup();
+    if !docker() {
+        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
+        return;
+    }
+    let creds = || Credentials::Password(Secret::new("hunter2").unwrap());
+    let probe = runtime::rt()
+        .block_on(async {
+            let dir = DIR.get().unwrap().path().join("probe_known_hosts");
+            let verifier = HostKeyVerifier {
+                known_hosts: dir,
+                prompt: Arc::new(TrustAll),
+            };
+            let c = Connection::connect(&test_host("tester"), &creds(), verifier).await?;
+            wiz_core::desktop::stop(&c).await?;
+            Ok::<_, wiz_core::Error>(c)
+        })
+        .unwrap();
+    let running = || {
+        runtime::rt()
+            .block_on(probe.exec("pgrep Xvnc >/dev/null && echo yes || echo no"))
+            .unwrap()
+            .stdout_str()
+            .trim()
+            == "yes"
+    };
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, |r, w, cx| {
+        r.cfg.hosts.push(test_host("tester"));
+        r.connect(test_host("tester"), Some(creds()), Open::Desktop, w, cx);
+    });
+    wait(cx, &root, "the desktop tab", |r, _| {
+        matches!(r.tabs.first().map(|t| &t.kind), Some(TabKind::Desktop(_)))
+    });
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if running() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(running(), "the desktop never started");
+    root.update_in(cx, |r, w, cx| r.close_tab(0, w, cx));
+    cx.run_until_parked();
+    assert!(root.read_with(cx, |r, _| r.tabs.is_empty()));
+    assert!(running(), "closing the tab stopped it");
+    root.update_in(cx, |r, w, cx| {
+        r.connect(test_host("tester"), Some(creds()), Open::Desktop, w, cx);
+    });
+    wait(cx, &root, "the desktop tab again", |r, _| {
+        matches!(r.tabs.first().map(|t| &t.kind), Some(TabKind::Desktop(_)))
+    });
+    let id = root.read_with(cx, |r, _| r.tabs[0].id);
+    root.update(cx, |r, cx| {
+        r.overlay = Some(Overlay::ConfirmStopDesktop(id));
+        cx.notify();
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(root.read_with(cx, |r, _| r.overlay.is_none()));
+    assert!(running(), "Cancel stopped it");
+    root.update(cx, |r, cx| {
+        r.overlay = Some(Overlay::ConfirmStopDesktop(id));
+        cx.notify();
+    });
+    cx.simulate_keystrokes("enter");
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if !running() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the desktop kept running");
+}
+
+struct TrustAll;
+impl TrustPrompt for TrustAll {
+    fn trust_new_host(&self, _: &str, _: u16, _: &str) -> bool {
+        true
+    }
 }
