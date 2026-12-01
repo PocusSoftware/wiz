@@ -131,6 +131,8 @@ fn test_host(user: &str) -> Host {
         logo: None,
         tags: Vec::new(),
         startup: None,
+        forward_agent: false,
+        forwards: Vec::new(),
         auth: AuthMethod::Password,
     }
 }
@@ -1795,4 +1797,39 @@ fn settings_messages_show_in_the_status_line(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(status(&root, cx), "Wiz is up to date.");
+}
+
+#[gpui::test]
+fn a_hosts_forwards_start_with_it_and_a_taken_port_is_reported(cx: &mut TestAppContext) {
+    let _g = setup();
+    if !docker() {
+        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
+        return;
+    }
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken_port = taken.local_addr().unwrap().port();
+    let free = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut host = test_host("tester");
+    host.forwards =
+        Forward::parse_list(&format!("L{free}:127.0.0.1:22, L{taken_port}:127.0.0.1:22")).unwrap();
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, |r, w, cx| {
+        r.cfg.hosts.push(host.clone());
+        let creds = Credentials::Password(Secret::new("hunter2").unwrap());
+        r.connect(host, Some(creds), Open::Shell, w, cx);
+    });
+    wait(cx, &root, "the forward error", |r, _| {
+        r.status
+            .as_ref()
+            .is_some_and(|s| s.0.contains("can't forward port"))
+    });
+    assert!(status(&root, cx).contains(&taken_port.to_string()));
+    let mut sock = std::net::TcpStream::connect(("127.0.0.1", free)).unwrap();
+    let mut banner = [0u8; 7];
+    std::io::Read::read_exact(&mut sock, &mut banner).unwrap();
+    assert_eq!(&banner, b"SSH-2.0");
 }

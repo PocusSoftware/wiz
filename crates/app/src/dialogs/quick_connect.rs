@@ -134,6 +134,8 @@ impl QuickConnect {
             logo: None,
             tags: Vec::new(),
             startup: None,
+            forward_agent: false,
+            forwards: Vec::new(),
             auth,
         };
         host.validate()?;

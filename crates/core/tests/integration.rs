@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use wiz_core::config::{AuthMethod, Host};
+use wiz_core::config::{AuthMethod, Forward, Host};
 use wiz_core::docker;
 use wiz_core::hostkey::{HostKeyVerifier, RejectUnknown, TrustPrompt};
 use wiz_core::secrets::Secret;
@@ -47,6 +47,8 @@ fn host(port: u16, auth: AuthMethod) -> Host {
         logo: None,
         tags: Vec::new(),
         startup: None,
+        forward_agent: false,
+        forwards: Vec::new(),
         auth,
     }
 }
@@ -814,4 +816,122 @@ async fn sftp_search_finds_names_below_and_survives_link_loops() {
     names.sort_unstable();
     assert_eq!(names, ["Notes.txt", "a/b/notes-old.md"]);
     assert!(found.complete);
+}
+
+/// A local port nothing listens on right now.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+async fn banner(sock: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut buf = [0u8; 7];
+    tokio::time::timeout(Duration::from_secs(5), sock.read_exact(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+#[tokio::test]
+async fn local_socks_and_remote_port_forwards() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    gate!();
+    let d = tempfile::tempdir().unwrap();
+    let c = Connection::connect(
+        &host(2222, AuthMethod::Password),
+        &Credentials::Password(Secret::new("hunter2").unwrap()),
+        verifier(&d, Arc::new(TrustAll)),
+    )
+    .await
+    .unwrap();
+
+    // -L: a local port reaches the server's own sshd.
+    let local = free_port();
+    let to_sshd = Forward::Local {
+        listen: local,
+        host: "127.0.0.1".into(),
+        port: 22,
+    };
+    c.forward(&to_sshd).await.unwrap();
+    let mut sock = TcpStream::connect(("127.0.0.1", local)).await.unwrap();
+    assert_eq!(banner(&mut sock).await, "SSH-2.0");
+    assert!(c.forward(&to_sshd).await.is_err(), "the port is taken");
+
+    // -D: a SOCKS5 client asks for the same by name.
+    let socks = free_port();
+    c.forward(&Forward::Dynamic { listen: socks })
+        .await
+        .unwrap();
+    let mut sock = TcpStream::connect(("127.0.0.1", socks)).await.unwrap();
+    let mut req = vec![5, 1, 0, 5, 1, 0, 3, 9];
+    req.extend_from_slice(b"localhost");
+    req.extend_from_slice(&22u16.to_be_bytes());
+    sock.write_all(&req).await.unwrap();
+    let mut answer = [0u8; 12];
+    sock.read_exact(&mut answer).await.unwrap();
+    assert_eq!(answer[..4], [5, 0, 5, 0]);
+    assert_eq!(banner(&mut sock).await, "SSH-2.0");
+
+    // -R: a port on the server reaches a local listener.
+    let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_port = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut s, _) = target.accept().await.unwrap();
+        s.write_all(b"hello from here\n").await.unwrap();
+    });
+    c.forward(&Forward::Remote {
+        listen: 47011,
+        host: "127.0.0.1".into(),
+        port: target_port,
+    })
+    .await
+    .unwrap();
+    let out = c
+        .exec("bash -c 'exec 3<>/dev/tcp/127.0.0.1/47011; head -n1 <&3'")
+        .await
+        .unwrap();
+    assert_eq!(out.stdout_str().trim(), "hello from here");
+
+    // The local ports close with the connection.
+    drop(c);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(TcpStream::connect(("127.0.0.1", local)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_closed_connection_frees_its_local_ports_while_still_held() {
+    gate!();
+    let d = tempfile::tempdir().unwrap();
+    let connect = || async {
+        Connection::connect(
+            &host(2222, AuthMethod::Password),
+            &Credentials::Password(Secret::new("hunter2").unwrap()),
+            verifier(&d, Arc::new(TrustAll)),
+        )
+        .await
+        .unwrap()
+    };
+    let port = free_port();
+    let forward = Forward::Dynamic { listen: port };
+    let old = connect().await;
+    old.forward(&forward).await.unwrap();
+    old.disconnect().await.unwrap();
+    // A tab still holds the old connection, as during a reconnect.
+    let mut freed = false;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if old.is_closed() && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            freed = true;
+            break;
+        }
+    }
+    assert!(freed, "the port stayed taken");
+    connect().await.forward(&forward).await.unwrap();
+    drop(old);
 }

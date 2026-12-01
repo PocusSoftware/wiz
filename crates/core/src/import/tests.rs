@@ -231,3 +231,23 @@ fn add_drops_jumps_to_hosts_left_out() {
     assert_eq!(hosts[1].jump, None);
     assert_eq!(hosts[2].jump.as_deref(), Some("me@old.lan:22"));
 }
+
+#[test]
+fn ssh_config_forwards_come_along() {
+    let text = "Host box\n ForwardAgent yes\n LocalForward 8080 localhost:80\n LocalForward 127.0.0.1:5432 db:5432\n LocalForward 0.0.0.0:9 x:9\n RemoteForward 9000 localhost:3000\n DynamicForward 1080\n DynamicForward 8080\nHost plain\n";
+    let c = parse(Source::SshConfig, text, "me", &[]).expect("parses");
+    assert!(c[0].host.forward_agent);
+    let forwards: Vec<String> = c[0].host.forwards.iter().map(ToString::to_string).collect();
+    // A forward open to the network and one on a taken port are left out.
+    assert_eq!(
+        forwards,
+        [
+            "L8080:localhost:80",
+            "L5432:db:5432",
+            "R9000:localhost:3000",
+            "D1080"
+        ]
+    );
+    assert!(!c[1].host.forward_agent);
+    assert!(c[1].host.forwards.is_empty());
+}

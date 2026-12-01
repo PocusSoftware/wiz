@@ -135,6 +135,9 @@ mod agent_login {
                 prompt: Arc::new(TrustAll),
             },
             announced: None,
+            forward_agent: false,
+            remote: forward::Remote::default(),
+            _alive: watch::channel(()).0,
         };
         let mut handle =
             client::connect(Arc::new(Default::default()), ("127.0.0.1", 2223), handler)
@@ -153,17 +156,11 @@ mod agent_login {
         assert_eq!(signer.declined, 1);
     }
 
-    #[tokio::test]
-    async fn agent_logins_and_the_key_file_fallback() {
-        if std::env::var("WIZ_DOCKER_TESTS").is_err() {
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let verifier = HostKeyVerifier {
-            known_hosts: dir.path().join("known_hosts"),
-            prompt: Arc::new(TrustAll),
-        };
-        let host = Host {
+    /// Tests that point the agent socket elsewhere take turns.
+    static SOCKET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    fn agent_host(forward_agent: bool) -> Host {
+        Host {
             name: "t".into(),
             host: "127.0.0.1".into(),
             port: 2223,
@@ -175,8 +172,24 @@ mod agent_login {
             logo: None,
             tags: Vec::new(),
             startup: None,
+            forward_agent,
+            forwards: Vec::new(),
             auth: AuthMethod::Agent,
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_logins_and_the_key_file_fallback() {
+        if std::env::var("WIZ_DOCKER_TESTS").is_err() {
+            return;
+        }
+        let _turn = SOCKET.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let verifier = HostKeyVerifier {
+            known_hosts: dir.path().join("known_hosts"),
+            prompt: Arc::new(TrustAll),
         };
+        let host = agent_host(false);
         let connect = |creds: Credentials| {
             let (host, verifier) = (host.clone(), verifier.clone());
             async move { Connection::connect(&host, &creds, verifier).await }
@@ -207,6 +220,48 @@ mod agent_login {
         );
         // The agent's copy of the key file stands in for the passphrase.
         connect(encrypted).await.unwrap();
+        set_agent_socket(None);
+    }
+
+    #[tokio::test]
+    async fn the_agent_is_forwarded_only_to_hosts_set_to() {
+        if std::env::var("WIZ_DOCKER_TESTS").is_err() {
+            return;
+        }
+        let _turn = SOCKET.lock().await;
+        let key = key_file("ed25519", None);
+        let fingerprint = key
+            .public_key()
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string();
+        let agent = TestAgent::start(&[key]).await;
+        set_agent_socket(Some(agent.socket.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        let verifier = HostKeyVerifier {
+            known_hosts: dir.path().join("known_hosts"),
+            prompt: Arc::new(TrustAll),
+        };
+        for forward in [false, true] {
+            let c =
+                Connection::connect(&agent_host(forward), &Credentials::Agent, verifier.clone())
+                    .await
+                    .unwrap();
+            let mut shell = c
+                .open_shell(80, 24, Some("ssh-add -l -E sha256"))
+                .await
+                .unwrap();
+            let mut out = Vec::new();
+            let read = async {
+                while let Some(ShellEvent::Data(d)) = shell.events.recv().await {
+                    out.extend(d);
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(15), read)
+                .await
+                .unwrap();
+            let out = String::from_utf8_lossy(&out);
+            assert_eq!(out.contains(&fingerprint), forward, "{out}");
+        }
         set_agent_socket(None);
     }
 }

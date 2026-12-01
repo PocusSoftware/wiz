@@ -82,6 +82,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         logo: None,
         tags: Vec::new(),
         startup: None,
+        forward_agent: false,
+        forwards: Vec::new(),
         auth: AuthMethod::Password,
     };
     let creds = match creds {

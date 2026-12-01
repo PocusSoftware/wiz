@@ -112,6 +112,8 @@ fn roundtrip() {
                 logo: None,
                 tags: Vec::new(),
                 startup: Some("cd /srv && ls".into()),
+                forward_agent: true,
+                forwards: wiz_core::config::Forward::parse_list("L8080:db:5432, D1080").unwrap(),
                 auth: AuthMethod::Password,
             },
             Host {
@@ -126,6 +128,8 @@ fn roundtrip() {
                 logo: None,
                 tags: Vec::new(),
                 startup: None,
+                forward_agent: false,
+                forwards: Vec::new(),
                 auth: AuthMethod::Key { path: "/k".into() },
             },
         ],
@@ -134,6 +138,8 @@ fn roundtrip() {
     let back: Config = toml::from_str(&s).unwrap();
     assert_eq!(back.hosts, cfg.hosts);
     assert!(!s.contains("pinned = false"));
+    assert!(s.contains(r#""L8080:db:5432","#) && s.contains(r#""D1080","#));
+    assert!(!s.contains("forward_agent = false"));
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hosts.toml");
@@ -174,6 +180,8 @@ fn jump_chains() {
         logo: None,
         tags: Vec::new(),
         startup: None,
+        forward_agent: false,
+        forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
     let mut cfg = Config {
@@ -223,6 +231,8 @@ fn validate() {
         logo: None,
         tags: Vec::new(),
         startup: None,
+        forward_agent: false,
+        forwards: Vec::new(),
         auth: AuthMethod::Password,
     };
     for ok in [
@@ -258,6 +268,8 @@ fn validate() {
     assert!(h("example.com", "deploy-user.1", 65535).validate().is_ok());
     let startup = |cmd: &str| Host {
         startup: Some(cmd.into()),
+        forward_agent: false,
+        forwards: Vec::new(),
         ..h("example.com", "root", 22)
     };
     assert!(startup("cd /srv && tmux attach").validate().is_ok());

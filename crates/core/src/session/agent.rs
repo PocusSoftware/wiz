@@ -32,6 +32,16 @@ pub fn set_socket(path: Option<PathBuf>) {
 /// Connect to the agent and tie it to this session, so agents that limit keys to certain
 /// hosts (OpenSSH destination constraints) know where the login goes.
 pub(super) async fn open(handle: &client::Handle<Handler>) -> Result<Agent> {
+    let mut agent = connect().await?;
+    if let Some(binding) = handle.agent_session_binding() {
+        // Older and third-party agents don't know this; they work without it.
+        let _ = agent.bind_session(binding, false).await;
+    }
+    Ok(agent)
+}
+
+/// Connect to the agent set with `set_socket`, or the default one.
+pub(super) async fn connect() -> Result<Agent> {
     let socket = SOCKET
         .read()
         .unwrap_or_else(PoisonError::into_inner)
@@ -47,12 +57,7 @@ pub(super) async fn open(handle: &client::Handle<Handler>) -> Result<Agent> {
     #[cfg(windows)]
     let agent =
         AgentClient::connect_named_pipe(socket.unwrap_or_else(|| PathBuf::from(DEFAULT))).await;
-    let mut agent = agent.map_err(|e| agent_error(&e, &at))?;
-    if let Some(binding) = handle.agent_session_binding() {
-        // Older and third-party agents don't know this; they work without it.
-        let _ = agent.bind_session(binding, false).await;
-    }
-    Ok(agent)
+    agent.map_err(|e| agent_error(&e, &at))
 }
 
 #[cfg(unix)]

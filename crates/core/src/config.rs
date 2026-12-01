@@ -1,10 +1,12 @@
 //! Everything the app keeps on disk besides secrets: saved hosts, snippets and settings.
 
+mod forward;
 mod hosts;
 mod settings;
 mod snippets;
 mod target;
 
+pub use forward::{Forward, check_unique as check_forwards};
 pub use hosts::{AuthMethod, Config, Host};
 pub use settings::{
     Appearance, BLUR_DEFAULT, Contrast, DEFAULT_SECRET_FILES, Settings, TINT_DEFAULT,

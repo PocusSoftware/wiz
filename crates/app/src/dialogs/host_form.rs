@@ -10,12 +10,14 @@ use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     PathPromptOptions, Render, SharedString, Window, div, prelude::*, px,
 };
-use wiz_core::config::{AuthMethod, Config, Host};
+use wiz_core::config::{AuthMethod, Config, Forward, Host};
 use wiz_core::secrets::{self, Kind};
 
 use crate::theme::*;
 use crate::widgets::input::{Hide, InputEvent, TextInput};
-use crate::widgets::{button, close_button, dialog, dialog_header, label, primary_button};
+use crate::widgets::{
+    button, checkbox, close_button, dialog, dialog_header, label, primary_button,
+};
 
 /// How the host logs in, as picked in the form.
 #[derive(Clone, Copy, PartialEq)]
@@ -60,6 +62,9 @@ pub struct HostForm {
     jump: Entity<TextInput>,
     /// Typed into the shell after connecting.
     startup: Entity<TextInput>,
+    /// Port forwards, written like `L8080:localhost:80, D1080`.
+    forwards: Entity<TextInput>,
+    forward_agent: bool,
     password: Entity<TextInput>,
     key_path: Entity<TextInput>,
     passphrase: Entity<TextInput>,
@@ -89,10 +94,13 @@ impl HostForm {
         let jump = cx.new(|cx| TextInput::new("Optional, name of a saved host", false, cx));
         let startup =
             cx.new(|cx| TextInput::new("Optional, e.g. cd /srv && tmux attach", false, cx));
+        let forwards =
+            cx.new(|cx| TextInput::new("Optional, e.g. L8080:localhost:80, D1080", false, cx));
         // Host, user and port are bullets unless the field is being edited.
         name.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
         group.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
         startup.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
+        forwards.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
         host.update(cx, |t, _| t.set_hide_mode(Hide::Full));
         user.update(cx, |t, _| t.set_hide_mode(Hide::Full));
         port.update(cx, |t, _| t.set_hide_mode(Hide::Port));
@@ -108,6 +116,7 @@ impl HostForm {
         cx.subscribe(&logo_search, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         let mut mode = Mode::Password;
+        let mut forward_agent = false;
         let (index, old, copy_of, shown) = match start {
             Start::New => (None, None, None, None),
             Start::Edit(i, h) => (Some(i), Some(h.clone()), None, Some(h)),
@@ -135,6 +144,9 @@ impl HostForm {
             startup.update(cx, |t, _| {
                 t.set_value(h.startup.as_deref().unwrap_or_default())
             });
+            let list: Vec<String> = h.forwards.iter().map(ToString::to_string).collect();
+            forwards.update(cx, |t, _| t.set_value(&list.join(", ")));
+            forward_agent = h.forward_agent;
             if let Some(j) = others.iter().find(|o| Some(o.account()) == h.jump) {
                 jump.update(cx, |t, _| t.set_value(&j.name));
             }
@@ -162,6 +174,8 @@ impl HostForm {
             user,
             jump,
             startup,
+            forwards,
+            forward_agent,
             password,
             key_path,
             passphrase,
@@ -243,6 +257,7 @@ impl HostForm {
                 }
             }
         };
+        let forwards = Forward::parse_list(&get(&self.forwards))?;
         let auth = match self.mode {
             Mode::Password => AuthMethod::Password,
             Mode::Key => {
@@ -276,6 +291,8 @@ impl HostForm {
             logo: self.logo.map(Into::into),
             tags,
             startup: Some(get(&self.startup)).filter(|s| !s.is_empty()),
+            forward_agent: self.forward_agent,
+            forwards,
             auth,
         };
         new.validate()?;
@@ -453,6 +470,23 @@ impl Render for HostForm {
                     .child(field("Jump host", &self.jump).flex_1().min_w_0()),
             )
             .child(field("Startup command", &self.startup))
+            .child(field("Port forwarding", &self.forwards))
+            .child(
+                checkbox("forward-agent", self.forward_agent, "Forward SSH agent").on_click(
+                    cx.listener(|t, _, _, cx| {
+                        t.forward_agent = !t.forward_agent;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .when(self.forward_agent, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(c(palette().muted))
+                        .child("Programs on the server can use your keys while connected."),
+                )
+            })
             .child(self.logo_field(cx))
             .child(
                 div()

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::Forward;
 use crate::{Error, Result};
 
 /// How a host authenticates. Secrets never live here, only in the secret store.
@@ -46,6 +47,12 @@ pub struct Host {
     /// Typed into the login shell once it opens, like a snippet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup: Option<String>,
+    /// Lets programs on the server use the local ssh-agent's keys, like `ssh -A`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub forward_agent: bool,
+    /// Started whenever the host is connected, stopped with its connection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forwards: Vec<Forward>,
     // Last: it serializes as a table, and TOML wants plain values before tables.
     pub auth: AuthMethod,
 }
@@ -113,12 +120,13 @@ impl Host {
         {
             return Err("Startup command must be one line of 1000 characters or fewer.".into());
         }
+        super::check_forwards(&self.forwards)?;
         Ok(())
     }
 }
 
 /// An IPv4/IPv6 address or a DNS name (letters, digits, `-` and `_`, dot separated).
-fn valid_host(h: &str) -> bool {
+pub(super) fn valid_host(h: &str) -> bool {
     if h.parse::<std::net::IpAddr>().is_ok() {
         return true;
     }

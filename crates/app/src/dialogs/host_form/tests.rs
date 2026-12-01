@@ -50,6 +50,8 @@ fn os_logo_kept_only_for_the_same_address(cx: &mut TestAppContext) {
         logo: None,
         tags: Vec::new(),
         startup: None,
+        forward_agent: false,
+        forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
     let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
@@ -78,6 +80,8 @@ fn picked_logo_is_saved_and_unknown_ones_dropped(cx: &mut TestAppContext) {
         logo: Some("not-a-logo".into()),
         tags: Vec::new(),
         startup: None,
+        forward_agent: false,
+        forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
     let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
@@ -152,6 +156,8 @@ fn copy_starts_as_a_new_host_with_the_same_settings(cx: &mut TestAppContext) {
         logo: Some("debian".into()),
         tags: vec!["eu".into()],
         startup: Some("tmux attach".into()),
+        forward_agent: false,
+        forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
     let form = cx.new(|cx| {
@@ -182,4 +188,35 @@ fn copy_starts_as_a_new_host_with_the_same_settings(cx: &mut TestAppContext) {
     assert_eq!(copy.auth, AuthMethod::Agent);
     assert!(!copy.pinned);
     assert_eq!(copy.os, None);
+}
+
+#[gpui::test]
+fn forwards_and_the_agent_are_saved(cx: &mut TestAppContext) {
+    let _g = unlocked();
+    let form = cx.new(|cx| HostForm::new(Start::New, Vec::new(), Vec::new(), cx));
+    form.update(cx, |f, cx| {
+        f.mode = Mode::Agent;
+        f.host.update(cx, |t, _| t.set_value("example.com"));
+        f.forwards
+            .update(cx, |t, _| t.set_value("L8080:db:5432, nonsense"));
+    });
+    let err = form.update(cx, |f, cx| f.try_save(cx).err()).unwrap();
+    assert!(err.starts_with("Port forwards look like"), "{err}");
+    assert!(!err.contains("nonsense"));
+
+    form.update(cx, |f, cx| {
+        f.forward_agent = true;
+        f.forwards
+            .update(cx, |t, _| t.set_value("l8080:db:5432,  D1080 "));
+    });
+    let host = form.update(cx, HostForm::try_save).unwrap();
+    assert!(host.forward_agent);
+    let list: Vec<String> = host.forwards.iter().map(ToString::to_string).collect();
+    assert_eq!(list, ["L8080:db:5432", "D1080"]);
+
+    let again = cx.new(|cx| HostForm::new(Start::Edit(0, host), Vec::new(), Vec::new(), cx));
+    again.update(cx, |f, cx| {
+        assert!(f.forward_agent);
+        assert_eq!(f.forwards.read(cx).value(), "L8080:db:5432, D1080");
+    });
 }

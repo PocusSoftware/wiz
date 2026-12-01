@@ -2,14 +2,15 @@
 
 mod agent;
 mod auth;
+mod forward;
 
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use russh::client;
 use russh::keys::PublicKey;
 use russh::{ChannelMsg, Disconnect};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::config::{AuthMethod, Host};
 use crate::hostkey::HostKeyVerifier;
@@ -52,6 +53,11 @@ struct Handler {
     verifier: HostKeyVerifier,
     /// Takes the host keys the server announces after login (`hostkeys-00@openssh.com`).
     announced: Option<oneshot::Sender<Vec<PublicKey>>>,
+    /// The host is set to forward the agent; otherwise the server's requests are refused.
+    forward_agent: bool,
+    remote: forward::Remote,
+    /// Dropped with the handler when the session ends, which stops the local listeners.
+    _alive: watch::Sender<()>,
 }
 
 impl client::Handler for Handler {
@@ -83,6 +89,30 @@ impl client::Handler for Handler {
         if let Some(tx) = self.announced.take() {
             let _ = tx.send(keys);
         }
+        Ok(())
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<()> {
+        forward::open_remote(&self.remote, channel, port, reply);
+        Ok(())
+    }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<()> {
+        forward::open_agent(self.forward_agent, channel, reply);
         Ok(())
     }
 }
@@ -147,6 +177,14 @@ pub struct Connection {
     host: String,
     /// The jump host this connection runs through, kept open as long as this one.
     via: Option<Arc<Connection>>,
+    /// Asks the server for the agent in every shell (`Host::forward_agent`).
+    forward_agent: bool,
+    /// Shared with the handler, which looks up where the server's connections go.
+    remote: forward::Remote,
+    /// Closes when the session ends.
+    ended: watch::Receiver<()>,
+    /// Local port listeners, stopped when the connection is dropped.
+    tasks: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 #[derive(Debug)]
@@ -187,11 +225,16 @@ impl Connection {
             ..Default::default()
         });
         let (announced, announced_rx) = oneshot::channel();
+        let remote = forward::Remote::default();
+        let (alive, ended) = watch::channel(());
         let handler = Handler {
             host: host.host.clone(),
             port: host.port,
             verifier: verifier.clone(),
             announced: Some(announced),
+            forward_agent: host.forward_agent,
+            remote: remote.clone(),
+            _alive: alive,
         };
         let mut handle = match &options.via {
             None => client::connect(config, (host.host.as_str(), host.port), handler).await?,
@@ -221,6 +264,10 @@ impl Connection {
             handle,
             host: host.host.clone(),
             via: options.via,
+            forward_agent: host.forward_agent,
+            remote,
+            ended,
+            tasks: Mutex::default(),
         })
     }
 
@@ -317,6 +364,9 @@ impl Connection {
         let ch = self.handle.channel_open_session().await?;
         ch.request_pty(true, "xterm-256color", cols.into(), rows.into(), 0, 0, &[])
             .await?;
+        if self.forward_agent {
+            ch.agent_forward(false).await?;
+        }
         match command {
             Some(c) => ch.exec(true, c).await?,
             None => ch.request_shell(true).await?,

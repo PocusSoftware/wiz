@@ -387,6 +387,8 @@ mod tests {
             logo: None,
             tags: Vec::new(),
             startup: None,
+            forward_agent: false,
+            forwards: Vec::new(),
             auth: AuthMethod::Password,
         };
         let verifier = HostKeyVerifier {

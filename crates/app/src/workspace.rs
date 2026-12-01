@@ -39,7 +39,7 @@ use gpui::{
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use wiz_core::config::{AuthMethod, Config, Host};
+use wiz_core::config::{AuthMethod, Config, Forward, Host};
 use wiz_core::docker::{self, Backend};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::{self, Kind, Secret, Store};

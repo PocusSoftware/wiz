@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::expand_home;
+use crate::config::{Forward, expand_home};
 use crate::privacy::glob;
 
 struct Block {
@@ -91,20 +91,60 @@ pub(super) fn parse(text: &str, default_user: &str) -> Vec<Raw> {
                 },
                 None => AuthMethod::Agent,
             };
+            let all = |key: &'static str| {
+                blocks
+                    .iter()
+                    .filter(|b| b.matches(alias))
+                    .flat_map(|b| &b.options)
+                    .filter(move |(k, _)| k == key)
+                    .map(|(_, v)| v.as_str())
+            };
             let jump = get("proxyjump")
                 .filter(|j| !j.eq_ignore_ascii_case("none") && !j.contains(','))
                 .map(String::from);
+            let mut host = host(
+                alias,
+                &address,
+                get("port").map_or(22, port),
+                get("user").unwrap_or(default_user),
+                auth,
+            );
+            host.forward_agent = get("forwardagent").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+            let specs = [
+                ("localforward", 'L'),
+                ("remoteforward", 'R'),
+                ("dynamicforward", 'D'),
+            ]
+            .into_iter()
+            .flat_map(|(key, kind)| all(key).map(move |v| format!("{kind}{}", forward_spec(v))));
+            for f in specs.filter_map(|s| Forward::parse(&s).ok()) {
+                let mut with = host.forwards.clone();
+                with.push(f);
+                if crate::config::check_forwards(&with).is_ok() {
+                    host.forwards = with;
+                }
+            }
             Raw {
-                host: host(
-                    alias,
-                    &address,
-                    get("port").map_or(22, port),
-                    get("user").unwrap_or(default_user),
-                    auth,
-                ),
+                host,
                 jump,
                 secret: None,
             }
         })
         .collect()
+}
+
+/// `8080 db:5432` as ssh_config writes a forward, in the `8080:db:5432` form. A bind address
+/// other than loopback is dropped: forwards here never listen on the network.
+fn forward_spec(value: &str) -> String {
+    let mut parts = value.split_whitespace();
+    let listen = parts.next().unwrap_or_default();
+    let listen = match listen.rsplit_once(':') {
+        Some((bind, port)) if ["localhost", "127.0.0.1", "[::1]"].contains(&bind) => port,
+        Some(_) => "",
+        None => listen,
+    };
+    match parts.next() {
+        Some(to) => format!("{listen}:{to}"),
+        None => listen.to_string(),
+    }
 }

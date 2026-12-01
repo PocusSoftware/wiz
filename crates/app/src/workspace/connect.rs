@@ -278,6 +278,7 @@ impl Workspace {
                     Ok(Some((conn, pw))) if exists => {
                         let conn = Arc::new(conn);
                         this.detect_os(account.clone(), conn.clone(), cx);
+                        this.start_forwards(&host, conn.clone(), cx);
                         this.conns.insert(
                             account,
                             Live {
