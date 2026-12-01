@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -6,24 +7,26 @@ pub struct Launch {
     pub cwd: Option<PathBuf>,
 }
 
-pub fn parse<I: IntoIterator<Item = String>>(args: I, base: Option<PathBuf>) -> Option<Launch> {
+pub fn parse<I: IntoIterator<Item = OsString>>(args: I, base: Option<PathBuf>) -> Option<Launch> {
     let mut local = false;
-    let mut cwd: Option<String> = None;
+    let mut cwd: Option<OsString> = None;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
-        match a.as_str() {
-            "--local" => local = true,
-            "--cwd" => cwd = args.next().or(cwd),
-            _ => {
-                if let Some(v) = a.strip_prefix("--cwd=") {
-                    cwd = Some(v.to_string());
-                } else if !a.starts_with('-') && cwd.is_none() {
-                    cwd = Some(a);
-                }
-            }
+        let text = a.to_str();
+        match text {
+            Some("--local") => local = true,
+            Some("--cwd") => cwd = args.next().or(cwd),
+            Some(t) if let Some(v) = t.strip_prefix("--cwd=") => cwd = Some(v.into()),
+            _ if text.is_some_and(|t| t.starts_with('-')) || cwd.is_some() => {}
+            _ => cwd = Some(a),
         }
     }
-    let cwd = cwd.filter(|c| !c.is_empty());
+    let cwd = cwd.filter(|c| !c.is_empty()).map(|c| match c.to_str() {
+        Some(t) if let Some(dir) = t.strip_suffix('"') => {
+            format!("{dir}{}", std::path::MAIN_SEPARATOR).into()
+        }
+        _ => c,
+    });
     if !local && cwd.is_none() {
         return None;
     }
@@ -61,7 +64,7 @@ mod tests {
     use super::*;
 
     fn p(args: &[&str], base: Option<&str>) -> Option<Launch> {
-        parse(args.iter().map(ToString::to_string), base.map(PathBuf::from))
+        parse(args.iter().map(OsString::from), base.map(PathBuf::from))
     }
 
     #[test]
@@ -98,6 +101,28 @@ mod tests {
     fn relative_cwd_is_joined_to_the_start_folder() {
         let got = p(&["--cwd", "sub"], Some("base")).unwrap();
         assert_eq!(got.cwd, Some(PathBuf::from("base").join("sub")));
+    }
+
+    #[test]
+    fn a_drive_root_from_the_folder_menu_keeps_its_backslash() {
+        let want = Some(Launch {
+            cwd: Some(PathBuf::from(format!("C:{}", std::path::MAIN_SEPARATOR))),
+        });
+        assert_eq!(p(&["--cwd", "C:\""], None), want);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_name_that_is_not_utf8_is_kept() {
+        use std::os::unix::ffi::OsStringExt;
+        let name = OsString::from_vec(b"/tmp/caf\xe9".to_vec());
+        let got = parse([OsString::from("--cwd"), name.clone()], None);
+        assert_eq!(
+            got,
+            Some(Launch {
+                cwd: Some(name.into())
+            })
+        );
     }
 
     #[test]

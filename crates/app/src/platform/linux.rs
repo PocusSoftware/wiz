@@ -43,7 +43,7 @@ pub fn alt_gr(_: Modifiers, _: &str, _: Option<&str>) -> bool {
     false
 }
 
-pub fn on_launch() {}
+pub fn on_launch(_: impl Fn(Vec<String>) + 'static) {}
 
 /// The app draws its own title bar, so it asks for client-side decorations. `app_id`
 /// matches the `.desktop` file, which gives the window its icon.
@@ -203,15 +203,67 @@ pub fn system_look(window: &Window) -> (bool, bool) {
     (dark, false)
 }
 
-pub fn folder_menu() -> Option<bool> {
-    None
+fn folder_menu_files() -> Option<[PathBuf; 2]> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(std::env::home_dir()?.join(".local/share")))?;
+    Some([
+        data.join("kio/servicemenus/software.pocus.wiz.desktop"),
+        data.join("nautilus/scripts/Open in Wiz"),
+    ])
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "same signature as on Windows, where writing the registry can fail"
-)]
-pub fn set_folder_menu(_: bool) -> std::io::Result<()> {
+fn desktop_arg(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '`' | '$' => out.push_str("\\\\"),
+            '\\' => out.push_str("\\\\\\"),
+            '%' => out.push('%'),
+            _ => {}
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+pub fn folder_menu() -> Option<bool> {
+    Some(folder_menu_files()?.iter().any(|f| f.exists()))
+}
+
+pub fn set_folder_menu(on: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let files = folder_menu_files().ok_or_else(|| std::io::Error::other("No home folder"))?;
+    if !on {
+        for f in files {
+            match std::fs::remove_file(f) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        return Ok(());
+    }
+    let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+    let dolphin = format!(
+        "[Desktop Entry]\nType=Service\nMimeType=inode/directory;\nActions=open;\n\
+         X-KDE-Priority=TopLevel\n\n[Desktop Action open]\nName=Open in Wiz\n\
+         Icon=software.pocus.wiz\nExec={} --cwd %f\n",
+        desktop_arg(&exe)
+    );
+    let nautilus = format!(
+        "#!/bin/sh\nexec {} --cwd \"${{1:-$PWD}}\"\n",
+        wiz_core::process::shell_quote(&exe)
+    );
+    for (file, text) in files.iter().zip([dolphin, nautilus]) {
+        let dir = file.parent().expect("menu files sit in a folder");
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(".wiz-folder-menu.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, file)?;
+    }
     Ok(())
 }
 
@@ -260,7 +312,7 @@ mod tests {
 
     use gpui::Modifiers;
 
-    use super::{alt_gr, terminal_paste, types_char};
+    use super::{alt_gr, desktop_arg, folder_menu, set_folder_menu, terminal_paste, types_char};
 
     fn mods(control: bool, shift: bool, alt: bool) -> Modifiers {
         Modifiers {
@@ -283,5 +335,44 @@ mod tests {
         assert!(types_char(mods(false, true, true)));
         assert!(!types_char(mods(true, false, true)));
         assert!(!alt_gr(mods(true, false, true), "q", Some("@")));
+    }
+
+    #[test]
+    fn desktop_exec_arguments_are_escaped_twice() {
+        assert_eq!(desktop_arg("/opt/wiz"), "\"/opt/wiz\"");
+        assert_eq!(
+            desktop_arg(r#"/a "b"/$c\d%"#),
+            r#""/a \\"b\\"/\\$c\\\\d%%""#
+        );
+    }
+
+    #[test]
+    fn folder_menu_files_are_written_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let _g = crate::testing::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests that change the environment hold `GLOBALS`.
+        unsafe { std::env::set_var("XDG_DATA_HOME", dir.path()) };
+        assert_eq!(folder_menu(), Some(false));
+        set_folder_menu(true).unwrap();
+        assert_eq!(folder_menu(), Some(true));
+        let script = dir.path().join("nautilus/scripts/Open in Wiz");
+        let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        let service = dir
+            .path()
+            .join("kio/servicemenus/software.pocus.wiz.desktop");
+        assert!(
+            std::fs::read_to_string(service)
+                .unwrap()
+                .contains("--cwd %f")
+        );
+        set_folder_menu(false).unwrap();
+        assert_eq!(folder_menu(), Some(false));
+        set_folder_menu(false).unwrap();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("XDG_DATA_HOME") };
     }
 }

@@ -66,7 +66,7 @@ pub fn alt_gr(m: Modifiers, key: &str, key_char: Option<&str>) -> bool {
     m.control && m.alt && key_char.is_some_and(|c| c != key)
 }
 
-pub fn on_launch() {}
+pub fn on_launch(_: impl Fn(Vec<String>) + 'static) {}
 
 pub fn window_options() -> WindowOptions {
     WindowOptions {
@@ -276,7 +276,7 @@ fn reg(args: &[&str]) -> std::io::Result<()> {
 
 #[expect(
     clippy::unnecessary_wraps,
-    reason = "same signature as on macOS and Linux, where there is no menu to edit"
+    reason = "same signature as on macOS, where there is no menu to edit"
 )]
 pub fn folder_menu() -> Option<bool> {
     Some(reg(&["query", &format!(r"{}\command", FOLDER_MENU[0].0)]).is_ok())

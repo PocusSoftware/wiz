@@ -7,9 +7,13 @@ use gpui::{
     MouseDownEvent, Stateful, StatefulInteractiveElement, TextSystem, TitlebarOptions, Window,
     WindowControlArea, WindowOptions, point, px,
 };
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSWorkspace};
-use objc2_foundation::NSArray;
+use objc2::rc::Retained;
+use objc2::runtime::NSObject;
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSPasteboard, NSWorkspace,
+};
+use objc2_foundation::{NSArray, NSString, NSURL};
 
 use crate::workspace::{NextTab, PrevTab, Quit, ResetZoom, SelectTab, Workspace, ZoomIn, ZoomOut};
 
@@ -156,17 +160,61 @@ pub fn font_exists(ts: &TextSystem) -> impl Fn(&str) -> bool {
 }
 
 /// Show the hat in the Dock even when running unbundled (cargo run).
-pub fn on_launch() {
+pub fn on_launch(open_folders: impl Fn(Vec<String>) + 'static) {
     use objc2::AnyThread;
     use objc2_app_kit::NSImage;
     use objc2_foundation::NSData;
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    let app = NSApplication::sharedApplication(mtm);
     let data = NSData::with_bytes(include_bytes!("../../assets/brand/icon-512.png"));
     if let Some(img) = NSImage::initWithData(NSImage::alloc(), &data) {
         // SAFETY: called on the main thread with a valid image.
-        unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&img)) };
+        unsafe { app.setApplicationIconImage(Some(&img)) };
+    }
+    let provider = FolderService::new(Box::new(open_folders), mtm);
+    // SAFETY: the provider answers the `openFolder` message the Info.plist declares.
+    unsafe { app.setServicesProvider(Some(&provider)) };
+    std::mem::forget(provider);
+}
+
+objc2::define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "WizFolderService"]
+    #[ivars = Box<dyn Fn(Vec<String>)>]
+    struct FolderService;
+
+    impl FolderService {
+        #[unsafe(method(openFolder:userData:error:))]
+        fn open_folder(
+            &self,
+            pasteboard: &NSPasteboard,
+            _: Option<&NSString>,
+            _: *mut *mut NSString,
+        ) {
+            let classes = NSArray::from_slice(&[NSURL::class()]);
+            // SAFETY: NSURL reads file URLs from a pasteboard, and no options are passed.
+            let Some(items) = (unsafe { pasteboard.readObjectsForClasses_options(&classes, None) })
+            else {
+                return;
+            };
+            let urls = items
+                .iter()
+                .filter_map(|o| o.downcast::<NSURL>().ok()?.absoluteString())
+                .map(|u| u.to_string())
+                .collect();
+            (self.ivars())(urls);
+        }
+    }
+);
+
+impl FolderService {
+    fn new(open: Box<dyn Fn(Vec<String>)>, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(open);
+        // SAFETY: NSObject's init takes no arguments.
+        unsafe { objc2::msg_send![super(this), init] }
     }
 }
 

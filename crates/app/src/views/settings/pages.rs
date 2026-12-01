@@ -532,9 +532,9 @@ impl SettingsView {
                     "Open in Wiz in the folder menu",
                     "Adds Open in Wiz to the right-click menu of folders, which opens a local \
                      terminal there.",
-                    checkbox("n-folder-menu", on, "").on_click(
-                        cx.listener(move |t, _: &ClickEvent, _, cx| t.set_folder_menu(!on, cx)),
-                    ),
+                    checkbox("n-folder-menu", on, "").on_click(cx.listener(
+                        move |t, _: &ClickEvent, _, cx| t.set_folder_menu(Some(!on), cx),
+                    )),
                 )
             }))
             .child(self.stepper(

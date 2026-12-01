@@ -14,3 +14,8 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     }
     cmd
 }
+
+/// POSIX single-quote escaping.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}

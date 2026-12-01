@@ -174,9 +174,10 @@ impl SettingsView {
             snippet_name: make("Disk usage", cx),
             snippet_command: make("df -h", cx),
             editing: None,
-            folder_menu: crate::platform::folder_menu(),
+            folder_menu: None,
         };
         this.load_inputs(cx);
+        this.set_folder_menu(None, cx);
         cx.subscribe(&this.blur, |t, _, ev: &SliderEvent, cx| match *ev {
             SliderEvent::Moved(v) => {
                 set_blur_amount(v);
@@ -337,12 +338,23 @@ impl SettingsView {
         )
     }
 
-    fn set_folder_menu(&mut self, on: bool, cx: &mut Context<Self>) {
-        match crate::platform::set_folder_menu(on) {
-            Ok(()) => self.folder_menu = crate::platform::folder_menu(),
-            Err(e) => self.error = Some(format!("Folder menu: {e}").into()),
-        }
-        cx.notify();
+    fn set_folder_menu(&mut self, on: Option<bool>, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async move {
+            let set = on.map_or(Ok(()), crate::platform::set_folder_menu);
+            (set, crate::platform::folder_menu())
+        });
+        cx.spawn(async move |this, cx| {
+            let (set, state) = task.await;
+            this.update(cx, |t, cx| {
+                t.folder_menu = state;
+                if let Err(e) = set {
+                    t.error = Some(format!("Folder menu: {e}").into());
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     #[expect(

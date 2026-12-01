@@ -6,6 +6,8 @@
 //!   the already open SSH connection. No second login, so password hosts work too.
 //! - `command` builds a command line to copy, for when the built-in path can't be used.
 
+use crate::process::shell_quote as q;
+
 #[derive(Clone, Debug)]
 pub enum Where {
     Local,
@@ -21,11 +23,6 @@ pub enum Where {
 pub struct Endpoint {
     pub at: Where,
     pub dir: String,
-}
-
-/// POSIX single-quote escaping.
-fn q(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn join(dir: &str, name: &str) -> String {

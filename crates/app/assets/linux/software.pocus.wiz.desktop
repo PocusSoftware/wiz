@@ -2,8 +2,7 @@
 Type=Application
 Name=Wiz
 Comment=SSH client with terminal, SFTP and Docker
-Exec=wiz %f
-MimeType=inode/directory;
+Exec=wiz
 Icon=software.pocus.wiz
 Terminal=false
 Categories=Network;RemoteAccess;

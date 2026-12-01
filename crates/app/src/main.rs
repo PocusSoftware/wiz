@@ -47,17 +47,21 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 
 fn main() {
     #[cfg(unix)]
-    if std::env::args().nth(1).as_deref() == Some(rsync::runner::BRIDGE_ARG) {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == rsync::runner::BRIDGE_ARG)
+    {
         rsync::runner::bridge_main();
     }
     START.get_or_init(std::time::Instant::now);
     mark("main");
-    let launch = launch::parse(std::env::args().skip(1), std::env::current_dir().ok());
+    let launch = launch::parse(std::env::args_os().skip(1), std::env::current_dir().ok());
     let (folders_tx, mut folders_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
     let app = gpui_platform::application().with_assets(assets::Assets);
-    app.on_open_urls(move |urls| {
+    let open_folders = move |urls: Vec<String>| {
         let _ = folders_tx.send(urls);
-    });
+    };
+    app.on_open_urls(open_folders.clone());
     app.run(|cx: &mut App| {
         mark("app run");
         mark("before fonts");
@@ -102,6 +106,14 @@ fn main() {
             disabled: false,
         }]);
         update::start(cx);
+        let mut shells: Vec<_> = launch.into_iter().map(|l| l.cwd).collect();
+        while let Ok(urls) = folders_rx.try_recv() {
+            shells.extend(
+                urls.iter()
+                    .filter_map(|u| launch::folder_from_url(u))
+                    .map(Some),
+            );
+        }
         cx.spawn(async move |cx| {
             while let Some(urls) = folders_rx.recv().await {
                 let dirs: Vec<_> = urls
@@ -113,13 +125,15 @@ fn main() {
                         .windows()
                         .into_iter()
                         .find_map(|w| w.downcast::<Workspace>());
+                    let Some(root) = root else {
+                        return;
+                    };
                     for cwd in dirs {
-                        if let Some(root) = &root {
-                            let _ = root.update(cx, |w, window, cx| {
-                                w.open_local_shell(None, Some(cwd), window, cx)
-                            });
-                        }
+                        let _ = root.update(cx, |w, window, cx| {
+                            w.open_local_shell(None, Some(cwd), window, cx)
+                        });
                     }
+                    cx.activate(true);
                 });
             }
         })
@@ -140,9 +154,11 @@ fn main() {
             |window, cx| {
                 let workspace = cx.new(|cx| {
                     let mut w = Workspace::new(window, cx);
-                    match launch {
-                        Some(l) => w.open_local_shell(None, l.cwd, window, cx),
-                        None => w.start_intro(window, cx),
+                    if shells.is_empty() {
+                        w.start_intro(window, cx);
+                    }
+                    for cwd in shells {
+                        w.open_local_shell(None, cwd, window, cx);
                     }
                     w
                 });
@@ -152,7 +168,7 @@ fn main() {
         )
         .unwrap();
         mark("window opened");
-        platform::on_launch();
+        platform::on_launch(open_folders);
         cx.activate(true);
     });
 }
