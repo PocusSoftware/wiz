@@ -16,31 +16,65 @@ fn size(bytes: u64) -> String {
         v /= 1024.;
         unit += 1;
     }
-    format!("{v:>6.1} {:<2}", units[unit])
+    if unit > 0 && v < 9.95 {
+        format!("{v:.1} {}", units[unit])
+    } else {
+        format!("{v:.0} {}", units[unit])
+    }
 }
 
 fn cpu(percent: f32) -> String {
-    format!("CPU {:>3.0}%", percent.clamp(0., 100.))
+    format!("{:.0}%", percent.clamp(0., 100.))
 }
 
-fn used(label: &str, (used, total): (u64, u64)) -> String {
-    format!("{label} {} / {}", size(used), size(total))
+fn used((used, total): (u64, u64)) -> String {
+    format!("{} / {}", size(used), size(total))
+}
+
+fn rate(bytes: u64) -> String {
+    format!("{}/s", size(bytes))
 }
 
 fn uptime(d: Duration) -> String {
     let mins = d.as_secs() / 60;
     match mins {
-        m if m >= 60 * 24 => format!("Uptime {:>5} d  ", m / (60 * 24)),
-        m if m >= 60 => format!("Uptime {:>5} h  ", m / 60),
-        m => format!("Uptime {m:>5} min"),
+        m if m >= 2 * 60 * 24 => format!("{} days", m / (60 * 24)),
+        m if m >= 60 * 24 => "1 day".into(),
+        m if m >= 60 => format!("{} h", m / 60),
+        m => format!("{m} min"),
     }
 }
 
 const BAR_H: f32 = 20.;
 const CHAR_W: f32 = 7.3;
 const GAP: f32 = 16.;
+const LABEL_GAP: f32 = 6.;
 const PAD: f32 = 20.;
-const BLANK: &str = "     -   ";
+const BLANK: &str = "-";
+
+/// One label and its value. The value keeps room for `chars` characters, so the bar doesn't
+/// shift as numbers change.
+struct Cell {
+    label: &'static str,
+    value: String,
+    chars: usize,
+    warn: bool,
+}
+
+impl Cell {
+    fn new(label: &'static str, value: Option<String>, chars: usize, warn: bool) -> Self {
+        Self {
+            label,
+            value: value.unwrap_or_else(|| BLANK.into()),
+            chars,
+            warn,
+        }
+    }
+
+    fn width(&self) -> f32 {
+        (self.label.len() + self.chars) as f32 * CHAR_W + LABEL_GAP
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Slot {
@@ -70,34 +104,38 @@ impl Slot {
         }
     }
 
-    fn text(self, st: Option<&Stats>) -> (String, bool) {
-        let used_or = |label: &str, v: Option<(u64, u64)>| match v {
-            Some(v) => (used(label, v), high(v)),
-            None => (format!("{label} {BLANK} / {BLANK}"), false),
-        };
+    fn cells(self, st: Option<&Stats>) -> Vec<Cell> {
+        let used_of =
+            |label, v: Option<(u64, u64)>| Cell::new(label, v.map(used), 17, v.is_some_and(high));
         match self {
-            Self::Cpu => match st.and_then(|s| s.cpu) {
-                Some(p) => (cpu(p), p >= BUSY),
-                None => ("CPU   -%".into(), false),
-            },
-            Self::Memory => used_or("RAM", st.and_then(|s| s.mem)),
-            Self::Disk => used_or("Disk", st.and_then(|s| s.disk)),
-            Self::Network => {
-                let (rx, tx) = match st.and_then(|s| s.net) {
-                    Some((rx, tx)) => (size(rx), size(tx)),
-                    None => (BLANK.into(), BLANK.into()),
-                };
-                (format!("In {rx}/s  Out {tx}/s"), false)
+            Self::Cpu => {
+                let p = st.and_then(|s| s.cpu);
+                vec![Cell::new(
+                    "CPU",
+                    p.map(cpu),
+                    4,
+                    p.is_some_and(|p| p >= BUSY),
+                )]
             }
-            Self::Uptime => match st.and_then(|s| s.uptime) {
-                Some(d) => (uptime(d), false),
-                None => ("Uptime     -    ".into(), false),
-            },
+            Self::Memory => vec![used_of("RAM", st.and_then(|s| s.mem))],
+            Self::Disk => vec![used_of("Disk", st.and_then(|s| s.disk))],
+            Self::Network => {
+                let net = st.and_then(|s| s.net);
+                vec![
+                    Cell::new("In", net.map(|(rx, _)| rate(rx)), 9, false),
+                    Cell::new("Out", net.map(|(_, tx)| rate(tx)), 9, false),
+                ]
+            }
+            Self::Uptime => {
+                let up = st.and_then(|s| s.uptime).map(uptime);
+                vec![Cell::new("Up", up, 7, false)]
+            }
         }
     }
 
     fn width(self) -> f32 {
-        self.text(None).0.chars().count() as f32 * CHAR_W
+        let cells = self.cells(None);
+        cells.iter().map(Cell::width).sum::<f32>() + GAP * (cells.len() - 1) as f32
     }
 }
 
@@ -162,6 +200,7 @@ impl ServerStats {
     }
 
     fn finish(&mut self, os: Option<Os>, sample: Option<Sample>, disk: bool, now: Instant) -> bool {
+        let elapsed = self.at.map_or(Duration::ZERO, |at| now.duration_since(at));
         self.at = Some(now);
         self.busy = false;
         self.os = os;
@@ -177,7 +216,6 @@ impl ServerStats {
             return false;
         };
         let sample = Some(sample.keep_disk(self.sample.as_ref()));
-        let elapsed = self.at.map_or(Duration::ZERO, |at| now.duration_since(at));
         let shown = sample.as_ref().map(|s| {
             let new = s.stats(self.sample.as_ref(), elapsed);
             let old = self.shown.unwrap_or_default();
@@ -330,13 +368,30 @@ impl Workspace {
         let st = entry.and_then(|e| e.shown);
         let slots: Vec<Slot> = SLOTS.into_iter().filter(|s| s.enabled(&prefs)).collect();
         let shown = &slots[..fitting(&slots, width)];
-        Some(bar.children(shown.iter().map(|slot| {
-            let (text, warn) = slot.text(st.as_ref());
-            div()
-                .flex_none()
-                .when(warn, |d| d.text_color(c(palette().yellow)))
-                .child(text)
-        })))
+        Some(
+            bar.children(
+                shown
+                    .iter()
+                    .flat_map(|slot| slot.cells(st.as_ref()))
+                    .map(|cell| {
+                        div()
+                            .flex_none()
+                            .flex()
+                            .gap(px(LABEL_GAP))
+                            .child(cell.label)
+                            .child(
+                                div()
+                                    .min_w(px(cell.chars as f32 * CHAR_W))
+                                    .text_color(c(if cell.warn {
+                                        palette().yellow
+                                    } else {
+                                        palette().text
+                                    }))
+                                    .child(cell.value),
+                            )
+                    }),
+            ),
+        )
     }
 }
 
@@ -346,34 +401,20 @@ mod tests {
 
     #[test]
     fn sizes_and_uptime_read_short() {
-        assert_eq!(size(512), " 512.0 B ");
-        assert_eq!(size(1536), "   1.5 KB");
-        assert_eq!(size(1023 * 1024 + 1000), "1024.0 KB");
-        assert_eq!(size(20 * 1024 * 1024), "  20.0 MB");
-        assert_eq!(size(3 * 1024 * 1024 * 1024 / 2), "   1.5 GB");
-        assert_eq!(cpu(5.), "CPU   5%");
-        assert_eq!(cpu(100.), "CPU 100%");
-        assert_eq!(uptime(Duration::from_secs(59)), "Uptime     0 min");
-        assert_eq!(uptime(Duration::from_secs(7200)), "Uptime     2 h  ");
-        assert_eq!(
-            uptime(Duration::from_secs(3 * 86400 + 5)),
-            "Uptime     3 d  "
-        );
-        let lens = |v: &[String]| {
-            v.iter()
-                .map(|s| s.chars().count())
-                .collect::<HashSet<_>>()
-                .len()
-        };
-        assert_eq!(
-            lens(&[0, 1, 1023, 1024 * 1024 - 1, u64::MAX / 2048].map(size)),
-            1
-        );
-        assert_eq!(lens(&[0., 9.6, 55., 100.].map(cpu)), 1);
-        assert_eq!(
-            lens(&[0, 3600, 86400, 86400 * 9999].map(|s| uptime(Duration::from_secs(s)))),
-            1
-        );
+        assert_eq!(size(512), "512 B");
+        assert_eq!(size(1536), "1.5 KB");
+        assert_eq!(size(1023 * 1024 + 1000), "1024 KB");
+        assert_eq!(size(20 * 1024 * 1024), "20 MB");
+        assert_eq!(size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+        assert_eq!(size(9_990 * 1024 * 1024), "9.8 GB");
+        assert_eq!(size(10_200 * 1024 * 1024), "10 GB");
+        assert_eq!(cpu(5.), "5%");
+        assert_eq!(cpu(100.), "100%");
+        assert_eq!(rate(2048), "2.0 KB/s");
+        assert_eq!(uptime(Duration::from_secs(59)), "0 min");
+        assert_eq!(uptime(Duration::from_secs(7200)), "2 h");
+        assert_eq!(uptime(Duration::from_secs(86400 + 5)), "1 day");
+        assert_eq!(uptime(Duration::from_secs(3 * 86400 + 5)), "3 days");
         assert!(high((95, 100)) && !high((50, 100)) && !high((0, 0)));
     }
 
@@ -389,16 +430,20 @@ mod tests {
         assert!(!st.due(t0 + WARMUP) && st.due(t0 + EVERY));
         let first = wiz_core::stats::parse(
             Os::Linux,
-            "@stat\ncpu 1 0 1 8 0\n@disk\n/dev/sda 100 50 50 50% /\n",
+            "@stat\ncpu 1 0 1 8 0\n@net\neth0: 0 0 0 0 0 0 0 0 0\n@disk\n/dev/sda 100 50 50 50% /\n",
         );
         assert!(st.finish(Some(Os::Linux), first, true, t0));
         assert!(!st.failed && !st.warm && st.disk_at == Some(t0));
         assert!(!st.due(t0) && st.due(t0 + WARMUP));
-        let second = wiz_core::stats::parse(Os::Linux, "@stat\ncpu 2 0 2 16 0\n");
+        let second = wiz_core::stats::parse(
+            Os::Linux,
+            "@stat\ncpu 2 0 2 16 0\n@net\neth0: 0 0 0 0 0 0 0 0 0\n",
+        );
         let t1 = t0 + WARMUP;
         st.finish(Some(Os::Linux), second, false, t1);
         assert!(st.warm);
         assert_eq!(st.shown.and_then(|s| s.cpu), Some(20.));
+        assert_eq!(st.shown.and_then(|s| s.net), Some((0, 0)));
         assert_eq!(st.shown.and_then(|s| s.disk), Some((50 * 1024, 100 * 1024)));
         assert!(!st.due(t1 + WARMUP) && st.due(t1 + EVERY));
         assert!(!st.disk_due(t0 + EVERY) && st.disk_due(t0 + DISK_EVERY));
@@ -415,13 +460,14 @@ mod tests {
     }
 
     #[test]
-    fn slots_keep_their_width() {
+    fn values_fit_their_room() {
+        let big = 1023 * 1024 * 1024 * 1024 * 1024;
         let full = Stats {
             cpu: Some(100.),
-            mem: Some((u64::MAX / 4096, u64::MAX / 4096)),
-            disk: Some((1, 2)),
-            net: Some((5, 1024 * 1024 * 900)),
-            uptime: Some(Duration::from_secs(86400 * 400)),
+            mem: Some((big, big)),
+            disk: Some((big, big)),
+            net: Some((big, big)),
+            uptime: Some(Duration::from_secs(86400 * 99)),
         };
         let low = Stats {
             cpu: Some(1.),
@@ -431,12 +477,14 @@ mod tests {
             uptime: Some(Duration::from_secs(1)),
         };
         for slot in SLOTS {
-            let len = |st: Option<&Stats>| slot.text(st).0.chars().count();
-            assert_eq!(len(None), len(Some(&full)), "{slot:?}");
-            assert_eq!(len(None), len(Some(&low)), "{slot:?}");
-            assert_eq!(len(None), len(Some(&Stats::default())), "{slot:?}");
+            for st in [None, Some(&full), Some(&low), Some(&Stats::default())] {
+                for cell in slot.cells(st) {
+                    assert!(cell.value.chars().count() <= cell.chars, "{}", cell.value);
+                }
+            }
         }
-        assert!(Slot::Cpu.text(Some(&full)).1 && !Slot::Cpu.text(Some(&low)).1);
+        let warn = |st| Slot::Cpu.cells(Some(st))[0].warn;
+        assert!(warn(&full) && !warn(&low));
     }
 
     #[test]
