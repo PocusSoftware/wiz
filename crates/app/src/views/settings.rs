@@ -125,7 +125,7 @@ pub struct SettingsView {
     snippet_command: Entity<TextInput>,
     /// Index of the snippet the form is editing, `None` when it adds a new one.
     editing: Option<usize>,
-    /// Whether "Open in Wiz" is in the folder menu; `None` where the OS has no such menu to edit.
+    /// Whether "Open in Wiz" is in the folder menu, `None` where the OS has no such menu.
     folder_menu: Option<bool>,
 }
 

@@ -1,18 +1,11 @@
-//! Command-line options: `--local` opens a terminal on this computer, `--cwd <folder>` (or a
-//! bare `<folder>`, as file managers pass it) opens one in that folder and implies `--local`.
-//! A relative folder is resolved against the folder Wiz was started from.
-
 use std::path::PathBuf;
 
-/// A local terminal to open at startup.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Launch {
-    /// Folder to start in; the home folder when `None`.
+    /// Folder to start in, `None` for the home folder.
     pub cwd: Option<PathBuf>,
 }
 
-/// Read the options from `args` (without the program name). `None` when none asked for a
-/// terminal. A relative `--cwd` is resolved against `base`, the folder Wiz was started from.
 pub fn parse<I: IntoIterator<Item = String>>(args: I, base: Option<PathBuf>) -> Option<Launch> {
     let mut local = false;
     let mut cwd: Option<String> = None;
