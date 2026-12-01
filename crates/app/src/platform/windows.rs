@@ -66,6 +66,8 @@ pub fn alt_gr(m: Modifiers, key: &str, key_char: Option<&str>) -> bool {
     m.control && m.alt && key_char.is_some_and(|c| c != key)
 }
 
+pub fn leave_terminal() {}
+
 pub fn on_launch(_: impl Fn(Vec<String>) + 'static) {}
 
 pub fn window_options() -> WindowOptions {
@@ -309,6 +311,18 @@ pub fn set_folder_menu(on: bool) -> std::io::Result<()> {
             "/f",
         ])?;
     }
+    Ok(())
+}
+
+pub fn cli_command() -> Option<bool> {
+    None
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as on macOS, where installing the command can fail"
+)]
+pub fn set_cli_command(_: bool) -> std::io::Result<()> {
     Ok(())
 }
 

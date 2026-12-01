@@ -127,6 +127,36 @@ pub struct SettingsView {
     editing: Option<usize>,
     /// Whether "Open in Wiz" is in the folder menu, `None` where the OS has no such menu.
     folder_menu: Option<bool>,
+    cli_command: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+enum Integration {
+    FolderMenu,
+    CliCommand,
+}
+
+impl Integration {
+    fn state(self) -> Option<bool> {
+        match self {
+            Self::FolderMenu => crate::platform::folder_menu(),
+            Self::CliCommand => crate::platform::cli_command(),
+        }
+    }
+
+    fn set(self, on: bool) -> std::io::Result<()> {
+        match self {
+            Self::FolderMenu => crate::platform::set_folder_menu(on),
+            Self::CliCommand => crate::platform::set_cli_command(on),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::FolderMenu => "Folder menu",
+            Self::CliCommand => "wiz command",
+        }
+    }
 }
 
 fn unquote(s: &str) -> &str {
@@ -175,9 +205,11 @@ impl SettingsView {
             snippet_command: make("df -h", cx),
             editing: None,
             folder_menu: None,
+            cli_command: None,
         };
         this.load_inputs(cx);
-        this.set_folder_menu(None, cx);
+        this.set_integration(Integration::FolderMenu, None, cx);
+        this.set_integration(Integration::CliCommand, None, cx);
         cx.subscribe(&this.blur, |t, _, ev: &SliderEvent, cx| match *ev {
             SliderEvent::Moved(v) => {
                 set_blur_amount(v);
@@ -338,17 +370,20 @@ impl SettingsView {
         )
     }
 
-    fn set_folder_menu(&mut self, on: Option<bool>, cx: &mut Context<Self>) {
+    fn set_integration(&mut self, which: Integration, on: Option<bool>, cx: &mut Context<Self>) {
         let task = cx.background_spawn(async move {
-            let set = on.map_or(Ok(()), crate::platform::set_folder_menu);
-            (set, crate::platform::folder_menu())
+            let set = on.map_or(Ok(()), |on| which.set(on));
+            (set, which.state())
         });
         cx.spawn(async move |this, cx| {
             let (set, state) = task.await;
             this.update(cx, |t, cx| {
-                t.folder_menu = state;
+                match which {
+                    Integration::FolderMenu => t.folder_menu = state,
+                    Integration::CliCommand => t.cli_command = state,
+                }
                 if let Err(e) = set {
-                    t.error = Some(format!("Folder menu: {e}").into());
+                    t.error = Some(format!("{}: {e}", which.name()).into());
                 }
                 cx.notify();
             })

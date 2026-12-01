@@ -45,6 +45,26 @@ pub fn alt_gr(_: Modifiers, _: &str, _: Option<&str>) -> bool {
 
 pub fn on_launch(_: impl Fn(Vec<String>) + 'static) {}
 
+pub fn leave_terminal() {
+    use std::io::IsTerminal;
+    use std::os::unix::process::CommandExt;
+    if cfg!(debug_assertions) || !std::io::stdin().is_terminal() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let child = wiz_core::process::command(exe)
+        .args(std::env::args_os().skip(1))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn();
+    if child.is_ok() {
+        std::process::exit(0);
+    }
+}
+
 /// The app draws its own title bar, so it asks for client-side decorations. `app_id`
 /// matches the `.desktop` file, which gives the window its icon.
 pub fn window_options() -> WindowOptions {
@@ -264,6 +284,18 @@ pub fn set_folder_menu(on: bool) -> std::io::Result<()> {
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
         std::fs::rename(&tmp, file)?;
     }
+    Ok(())
+}
+
+pub fn cli_command() -> Option<bool> {
+    None
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as on macOS, where installing the command can fail"
+)]
+pub fn set_cli_command(_: bool) -> std::io::Result<()> {
     Ok(())
 }
 

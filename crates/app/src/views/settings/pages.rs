@@ -533,7 +533,20 @@ impl SettingsView {
                     "Adds Open in Wiz to the right-click menu of folders, which opens a local \
                      terminal there.",
                     checkbox("n-folder-menu", on, "").on_click(cx.listener(
-                        move |t, _: &ClickEvent, _, cx| t.set_folder_menu(Some(!on), cx),
+                        move |t, _: &ClickEvent, _, cx| {
+                            t.set_integration(Integration::FolderMenu, Some(!on), cx);
+                        },
+                    )),
+                )
+            }))
+            .children(self.cli_command.map(|on| {
+                Self::row(
+                    "wiz command in the terminal",
+                    "Lets you type wiz . in a terminal to open a local terminal tab in that folder.",
+                    checkbox("n-cli-command", on, "").on_click(cx.listener(
+                        move |t, _: &ClickEvent, _, cx| {
+                            t.set_integration(Integration::CliCommand, Some(!on), cx);
+                        },
                     )),
                 )
             }))

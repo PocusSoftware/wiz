@@ -159,6 +159,8 @@ pub fn font_exists(ts: &TextSystem) -> impl Fn(&str) -> bool {
     move |name| ts.resolve_font(&gpui::font(name.to_string())) != fallback
 }
 
+pub fn leave_terminal() {}
+
 /// Show the hat in the Dock even when running unbundled (cargo run).
 pub fn on_launch(open_folders: impl Fn(Vec<String>) + 'static) {
     use objc2::AnyThread;
@@ -336,6 +338,83 @@ pub fn set_folder_menu(_: bool) -> std::io::Result<()> {
     Ok(())
 }
 
+const COMMAND: &str = "/usr/local/bin/wiz";
+
+const COMMAND_MARK: &str = "# Installed by Wiz.";
+
+fn command_script() -> String {
+    format!(
+        "#!/bin/sh\n{COMMAND_MARK} Opens Wiz, or a terminal tab in the given folder.\n\
+         if [ $# -eq 0 ]; then exec open -b {id}; fi\n\
+         dir=$(cd -- \"$1\" && pwd) || exit 1\n\
+         exec open -b {id} \"$dir\"\n",
+        id = wiz_core::APP_ID
+    )
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as on Windows and Linux, which have no command to install"
+)]
+pub fn cli_command() -> Option<bool> {
+    let text = std::fs::read_to_string(COMMAND).unwrap_or_default();
+    Some(text.contains(COMMAND_MARK))
+}
+
+pub fn set_cli_command(on: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = Path::new(COMMAND);
+    let ours = cli_command() == Some(true);
+    if !on && !ours {
+        return Ok(());
+    }
+    if on && !ours && path.symlink_metadata().is_ok() {
+        return Err(std::io::Error::other(format!(
+            "{COMMAND} already exists and was not installed by Wiz"
+        )));
+    }
+    let tmp = std::env::temp_dir().join(format!("wiz-command-{}", std::process::id()));
+    std::fs::write(&tmp, command_script())?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    let direct = if on {
+        std::fs::copy(&tmp, path).map(drop)
+    } else {
+        std::fs::remove_file(path)
+    };
+    let result = match direct {
+        Ok(()) => Ok(()),
+        Err(_) => install_as_admin(on, &tmp),
+    };
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
+fn install_as_admin(on: bool, tmp: &Path) -> std::io::Result<()> {
+    let q = wiz_core::process::shell_quote;
+    let shell = if on {
+        format!(
+            "mkdir -p /usr/local/bin && install -m 755 {} {}",
+            q(&tmp.to_string_lossy()),
+            q(COMMAND)
+        )
+    } else {
+        format!("rm -f {}", q(COMMAND))
+    };
+    let script = format!(
+        "do shell script \"{}\" with administrator privileges",
+        shell.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    let out = wiz_core::process::command("osascript")
+        .args(["-e", &script])
+        .output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(
+        String::from_utf8_lossy(&out.stderr).trim().to_string(),
+    ))
+}
+
 pub fn update_target() -> Option<PathBuf> {
     if cfg!(debug_assertions) {
         return None;
@@ -375,4 +454,48 @@ pub fn relaunch(target: &Path) -> std::io::Result<()> {
         .arg(target)
         .spawn()
         .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    use super::{COMMAND_MARK, command_script};
+
+    fn run(script: &Path, bin: &Path, cwd: &Path, args: &[&str]) -> (bool, String) {
+        let out = std::process::Command::new(script)
+            .args(args)
+            .current_dir(cwd)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    }
+
+    #[test]
+    fn the_command_hands_an_absolute_folder_to_the_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let bin = root.join("bin");
+        let odd = root.join("it's a dir");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(odd.join("sub")).unwrap();
+        let open = bin.join("open");
+        std::fs::write(&open, "#!/bin/sh\nprintf '%s|' \"$@\"\n").unwrap();
+        let script = root.join("wiz");
+        let text = command_script();
+        assert!(text.contains(COMMAND_MARK));
+        std::fs::write(&script, text).unwrap();
+        for f in [&open, &script] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let id = wiz_core::APP_ID;
+        assert_eq!(run(&script, &bin, &odd, &[]), (true, format!("-b|{id}|")));
+        let here = format!("-b|{id}|{}|", odd.display());
+        assert_eq!(run(&script, &bin, &odd, &["."]), (true, here));
+        let sub = format!("-b|{id}|{}|", odd.join("sub").display());
+        assert_eq!(run(&script, &bin, &odd, &["sub"]), (true, sub));
+        assert_eq!(run(&script, &bin, &odd, &["nope"]), (false, String::new()));
+    }
 }

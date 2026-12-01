@@ -53,6 +53,7 @@ fn main() {
     {
         rsync::runner::bridge_main();
     }
+    platform::leave_terminal();
     START.get_or_init(std::time::Instant::now);
     mark("main");
     let launch = launch::parse(std::env::args_os().skip(1), std::env::current_dir().ok());
