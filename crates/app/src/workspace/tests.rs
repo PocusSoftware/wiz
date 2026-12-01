@@ -132,6 +132,7 @@ fn test_host(user: &str) -> Host {
         tags: Vec::new(),
         startup: None,
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         auth: AuthMethod::Password,
     }
@@ -1871,4 +1872,59 @@ fn a_signal_from_the_tab_menu_ends_the_remote_shell(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("the shell kept running");
+}
+
+#[gpui::test]
+fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAppContext) {
+    use wiz_core::restore::{self, Pane as SavedPane, Snapshot, Tab as SavedTab};
+    let _g = setup();
+    let saved = Snapshot {
+        tabs: vec![SavedTab {
+            label: "Local".into(),
+            name: Some("build".into()),
+            pinned: true,
+            panes: vec![SavedPane {
+                account: String::new(),
+                command: None,
+                content: "\x1b[0;31mbefore the update\x1b[0m".into(),
+            }],
+        }],
+        active: 0,
+    };
+    restore::save(&saved).unwrap();
+    let (root, cx) = open_root(cx);
+    let content = |root: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |r, cx| {
+            term(r)
+                .and_then(TermTab::focused_shell)
+                .map(|p| p.view.read(cx).content())
+                .unwrap_or_default()
+        })
+    };
+    wait(cx, &root, "the restored tab", |r, _| term(r).is_some());
+    root.read_with(cx, |r, _| {
+        assert!(r.tabs[0].pinned);
+        assert_eq!(r.tabs[0].name.as_deref(), Some("build"));
+    });
+    assert_eq!(restore::take(), None, "read once");
+    // The new local shell prints its prompt under the old content, which stays.
+    for _ in 0..200 {
+        let text = content(&root, cx);
+        let after = text.split("before the update").nth(1).unwrap_or_default();
+        if !after.trim().is_empty() {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let text = content(&root, cx);
+    assert!(text.starts_with("\x1b[0;31mbefore the update"), "{text:?}");
+    let after = text.split("before the update").nth(1).unwrap_or_default();
+    assert!(!after.trim().is_empty(), "no shell attached: {text:?}");
+
+    root.read_with(cx, Workspace::save_for_restart);
+    let again = restore::take().unwrap();
+    assert_eq!(again.tabs.len(), 1);
+    assert_eq!(again.tabs[0].name.as_deref(), Some("build"));
+    assert!(again.tabs[0].panes[0].content.contains("before the update"));
 }

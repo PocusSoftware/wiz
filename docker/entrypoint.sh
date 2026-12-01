@@ -22,7 +22,7 @@ if [ "$MODE" = "key" ]; then
 else
   PA=yes
 fi
-# Forwarding on, so the password server can be a jump host to the others.
-exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=yes \
+# Forwarding on, so the password server can be a jump host to the others, and X11 for -X.
+exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=yes -o X11Forwarding=yes \
   -o PasswordAuthentication=$PA -o KbdInteractiveAuthentication=$PA \
   -o PubkeyAuthentication=$([ "$MODE" = key ] && echo yes || echo no)

@@ -10,6 +10,7 @@ pub mod local;
 pub mod os;
 pub mod privacy;
 pub mod process;
+pub mod restore;
 pub mod rsync;
 pub mod secrets;
 pub mod session;

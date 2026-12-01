@@ -1,0 +1,53 @@
+//! Open terminals kept across the restart of an update: their tabs, splits and content,
+//! saved just before quitting and read back (then deleted) on the next launch.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Result;
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub tabs: Vec<Tab>,
+    /// Index into `tabs` of the tab that was open.
+    pub active: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tab {
+    pub label: String,
+    /// Given with Rename.
+    pub name: Option<String>,
+    pub pinned: bool,
+    pub panes: Vec<Pane>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pane {
+    /// The saved host it was connected to, empty for a shell on this computer.
+    pub account: String,
+    /// Run instead of the login shell (`docker exec`).
+    pub command: Option<String>,
+    /// Scrollback and screen with colors (`Terminal::to_ansi`).
+    pub content: String,
+}
+
+fn path() -> Result<PathBuf> {
+    Ok(crate::config_dir()?.join("restore.json"))
+}
+
+/// Save `snapshot` for the next launch. Terminal content can hold anything a server
+/// printed, so only the owner may read the file.
+pub fn save(snapshot: &Snapshot) -> Result<()> {
+    let json = serde_json::to_vec(snapshot).map_err(|e| crate::Error::Config(e.to_string()))?;
+    crate::write_private(&path()?, &json)
+}
+
+/// The saved snapshot, once: the file is deleted whether or not it could be read.
+pub fn take() -> Option<Snapshot> {
+    let path = path().ok()?;
+    let bytes = std::fs::read(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    serde_json::from_slice(&bytes).ok()
+}

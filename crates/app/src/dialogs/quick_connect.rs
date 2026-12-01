@@ -135,6 +135,7 @@ impl QuickConnect {
             tags: Vec::new(),
             startup: None,
             forward_agent: false,
+            forward_x11: false,
             forwards: Vec::new(),
             auth,
         };

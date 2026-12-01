@@ -113,6 +113,7 @@ fn roundtrip() {
                 tags: Vec::new(),
                 startup: Some("cd /srv && ls".into()),
                 forward_agent: true,
+                forward_x11: false,
                 forwards: wiz_core::config::Forward::parse_list("L8080:db:5432, D1080").unwrap(),
                 auth: AuthMethod::Password,
             },
@@ -129,6 +130,7 @@ fn roundtrip() {
                 tags: Vec::new(),
                 startup: None,
                 forward_agent: false,
+                forward_x11: false,
                 forwards: Vec::new(),
                 auth: AuthMethod::Key { path: "/k".into() },
             },
@@ -181,6 +183,7 @@ fn jump_chains() {
         tags: Vec::new(),
         startup: None,
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
@@ -232,6 +235,7 @@ fn validate() {
         tags: Vec::new(),
         startup: None,
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         auth: AuthMethod::Password,
     };
@@ -269,6 +273,7 @@ fn validate() {
     let startup = |cmd: &str| Host {
         startup: Some(cmd.into()),
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         ..h("example.com", "root", 22)
     };

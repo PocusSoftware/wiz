@@ -12,6 +12,7 @@ mod latency;
 mod overlays;
 mod panes;
 mod reconnect;
+mod restore;
 mod sessions;
 mod snippets;
 mod split;
@@ -418,6 +419,8 @@ impl Workspace {
             }
         };
         refresh_privacy_tokens(cfg.hosts.iter());
+        // Terminals open before an update's restart come back once the window is up.
+        cx.defer_in(window, Self::restore_saved);
         let (trust_tx, mut trust_rx) = unbounded_channel::<TrustRequest>();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(req) = trust_rx.recv().await {

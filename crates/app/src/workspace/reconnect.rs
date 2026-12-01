@@ -176,6 +176,23 @@ impl Workspace {
         .detach();
     }
 
+    /// Open a new shell on this computer for a terminal restored after a restart.
+    fn reattach_local(
+        view: gpui::WeakEntity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |_, cx| {
+            let r = runtime::spawn(wiz_core::local::open_shell(100, 30, None)).await;
+            view.update(cx, |v, cx| match r {
+                Ok(shell) => v.attach(shell, None, cx),
+                Err(e) => v.set_notice(Some(format!("Local terminal: {e}")), false, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The pane showing `view`.
     fn pane_of(&mut self, view: &gpui::WeakEntity<TerminalView>) -> Option<&mut Pane> {
         self.tabs
@@ -193,7 +210,7 @@ impl Workspace {
             .is_some_and(|p| p.conn.as_ref().is_some_and(|c| c.is_closed()))
     }
 
-    fn try_reattach(
+    pub(super) fn try_reattach(
         &mut self,
         view: gpui::WeakEntity<TerminalView>,
         attempt: u32,
@@ -204,6 +221,9 @@ impl Workspace {
         let Some(account) = self.pane_of(&view).map(|p| p.account.clone()) else {
             return; // closed meanwhile
         };
+        if account.is_empty() {
+            return Self::reattach_local(view, window, cx);
+        }
         let found = match self.cfg.hosts.iter().find(|h| h.account() == account) {
             Some(h) => Some((h.clone(), None)),
             None => self

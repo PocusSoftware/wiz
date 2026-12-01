@@ -205,18 +205,34 @@ impl Workspace {
     }
 
     /// Start the port forwards of `host` on its new connection. One that can't start (a
-    /// local port in use, a server that refuses) is reported; the connection stays up.
+    /// local port in use, a server that refuses) is reported; the connection stays up, as
+    /// it does when X11 is to be forwarded but there is no X server here.
     pub(super) fn start_forwards(
         &self,
         host: &Host,
         conn: Arc<Connection>,
         cx: &mut Context<Self>,
     ) {
-        if host.forwards.is_empty() {
+        let x11 = host.forward_x11;
+        if host.forwards.is_empty() && !x11 {
             return;
         }
         let (name, forwards) = (host.name.clone(), host.forwards.clone());
         cx.spawn(async move |this, cx| {
+            let no_x = x11
+                && cx
+                    .background_spawn(async { wiz_core::session::x11_display().is_none() })
+                    .await;
+            if no_x {
+                this.update(cx, |t, cx| {
+                    t.set_status(
+                        format!("{name}: no X server found here, so X11 programs can't open. Install and start one, like XQuartz or VcXsrv."),
+                        true,
+                    );
+                    cx.notify();
+                })
+                .ok();
+            }
             let failed = runtime::spawn(async move {
                 let mut failed = Vec::new();
                 for f in forwards {

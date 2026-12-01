@@ -65,6 +65,7 @@ pub struct HostForm {
     /// Port forwards, written like `L8080:localhost:80, D1080`.
     forwards: Entity<TextInput>,
     forward_agent: bool,
+    forward_x11: bool,
     password: Entity<TextInput>,
     key_path: Entity<TextInput>,
     passphrase: Entity<TextInput>,
@@ -117,6 +118,7 @@ impl HostForm {
             .detach();
         let mut mode = Mode::Password;
         let mut forward_agent = false;
+        let mut forward_x11 = false;
         let (index, old, copy_of, shown) = match start {
             Start::New => (None, None, None, None),
             Start::Edit(i, h) => (Some(i), Some(h.clone()), None, Some(h)),
@@ -147,6 +149,7 @@ impl HostForm {
             let list: Vec<String> = h.forwards.iter().map(ToString::to_string).collect();
             forwards.update(cx, |t, _| t.set_value(&list.join(", ")));
             forward_agent = h.forward_agent;
+            forward_x11 = h.forward_x11;
             if let Some(j) = others.iter().find(|o| Some(o.account()) == h.jump) {
                 jump.update(cx, |t, _| t.set_value(&j.name));
             }
@@ -176,6 +179,7 @@ impl HostForm {
             startup,
             forwards,
             forward_agent,
+            forward_x11,
             password,
             key_path,
             passphrase,
@@ -292,6 +296,7 @@ impl HostForm {
             tags,
             startup: Some(get(&self.startup)).filter(|s| !s.is_empty()),
             forward_agent: self.forward_agent,
+            forward_x11: self.forward_x11,
             forwards,
             auth,
         };
@@ -486,6 +491,20 @@ impl Render for HostForm {
                         .text_color(c(palette().muted))
                         .child("Programs on the server can use your keys while connected."),
                 )
+            })
+            .child(
+                checkbox("forward-x11", self.forward_x11, "Forward X11").on_click(cx.listener(
+                    |t, _, _, cx| {
+                        t.forward_x11 = !t.forward_x11;
+                        cx.notify();
+                    },
+                )),
+            )
+            .when(self.forward_x11, |d| {
+                d.child(div().text_xs().text_color(c(palette().muted)).child(
+                    "Graphical programs on the server open here. Needs an X server on \
+                         this computer, like XQuartz or VcXsrv.",
+                ))
             })
             .child(self.logo_field(cx))
             .child(

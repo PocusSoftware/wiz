@@ -137,6 +137,7 @@ mod agent_login {
             announced: None,
             forward_agent: false,
             remote: forward::Remote::default(),
+            x11: None,
             _alive: watch::channel(()).0,
         };
         let mut handle =
@@ -173,6 +174,7 @@ mod agent_login {
             tags: Vec::new(),
             startup: None,
             forward_agent,
+            forward_x11: false,
             forwards: Vec::new(),
             auth: AuthMethod::Agent,
         }

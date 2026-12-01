@@ -3,6 +3,7 @@
 mod agent;
 mod auth;
 mod forward;
+mod x11;
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use crate::{Error, Result};
 pub use agent::set_socket as set_agent_socket;
 pub use auth::{AuthPrompt, Question};
 pub use russh::Sig;
+pub use x11::local_display as x11_display;
 
 #[derive(Clone)]
 pub enum Credentials {
@@ -57,6 +59,8 @@ struct Handler {
     /// The host is set to forward the agent; otherwise the server's requests are refused.
     forward_agent: bool,
     remote: forward::Remote,
+    /// The fake X11 cookie, for a host set to forward X11.
+    x11: Option<x11::Fake>,
     /// Dropped with the handler when the session ends, which stops the local listeners.
     _alive: watch::Sender<()>,
 }
@@ -114,6 +118,18 @@ impl client::Handler for Handler {
         _: &mut client::Session,
     ) -> Result<()> {
         forward::open_agent(self.forward_agent, channel, reply);
+        Ok(())
+    }
+
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<()> {
+        x11::open(self.x11, channel, reply);
         Ok(())
     }
 }
@@ -182,6 +198,8 @@ pub struct Connection {
     forward_agent: bool,
     /// Shared with the handler, which looks up where the server's connections go.
     remote: forward::Remote,
+    /// Asks for X11 forwarding in every shell, with this fake cookie (`Host::forward_x11`).
+    x11: Option<x11::Fake>,
     /// Closes when the session ends.
     ended: watch::Receiver<()>,
     /// Local port listeners, stopped when the connection is dropped.
@@ -228,6 +246,7 @@ impl Connection {
         let (announced, announced_rx) = oneshot::channel();
         let remote = forward::Remote::default();
         let (alive, ended) = watch::channel(());
+        let x11 = host.forward_x11.then(x11::fake);
         let handler = Handler {
             host: host.host.clone(),
             port: host.port,
@@ -235,6 +254,7 @@ impl Connection {
             announced: Some(announced),
             forward_agent: host.forward_agent,
             remote: remote.clone(),
+            x11,
             _alive: alive,
         };
         let mut handle = match &options.via {
@@ -267,6 +287,7 @@ impl Connection {
             via: options.via,
             forward_agent: host.forward_agent,
             remote,
+            x11,
             ended,
             tasks: Mutex::default(),
         })
@@ -367,6 +388,10 @@ impl Connection {
             .await?;
         if self.forward_agent {
             ch.agent_forward(false).await?;
+        }
+        if let Some(fake) = &self.x11 {
+            ch.request_x11(false, false, "MIT-MAGIC-COOKIE-1", x11::hex(fake), 0)
+                .await?;
         }
         match command {
             Some(c) => ch.exec(true, c).await?,

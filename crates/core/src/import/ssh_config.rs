@@ -109,7 +109,9 @@ pub(super) fn parse(text: &str, default_user: &str) -> Vec<Raw> {
                 get("user").unwrap_or(default_user),
                 auth,
             );
-            host.forward_agent = get("forwardagent").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+            let yes = |key| get(key).is_some_and(|v: &str| v.eq_ignore_ascii_case("yes"));
+            host.forward_agent = yes("forwardagent");
+            host.forward_x11 = yes("forwardx11");
             let specs = [
                 ("localforward", 'L'),
                 ("remoteforward", 'R'),

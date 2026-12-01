@@ -51,6 +51,7 @@ fn os_logo_kept_only_for_the_same_address(cx: &mut TestAppContext) {
         tags: Vec::new(),
         startup: None,
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
@@ -81,6 +82,7 @@ fn picked_logo_is_saved_and_unknown_ones_dropped(cx: &mut TestAppContext) {
         tags: Vec::new(),
         startup: None,
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
@@ -157,6 +159,7 @@ fn copy_starts_as_a_new_host_with_the_same_settings(cx: &mut TestAppContext) {
         tags: vec!["eu".into()],
         startup: Some("tmux attach".into()),
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         auth: AuthMethod::Agent,
     };
@@ -206,17 +209,18 @@ fn forwards_and_the_agent_are_saved(cx: &mut TestAppContext) {
 
     form.update(cx, |f, cx| {
         f.forward_agent = true;
+        f.forward_x11 = true;
         f.forwards
             .update(cx, |t, _| t.set_value("l8080:db:5432,  D1080 "));
     });
     let host = form.update(cx, HostForm::try_save).unwrap();
-    assert!(host.forward_agent);
+    assert!(host.forward_agent && host.forward_x11);
     let list: Vec<String> = host.forwards.iter().map(ToString::to_string).collect();
     assert_eq!(list, ["L8080:db:5432", "D1080"]);
 
     let again = cx.new(|cx| HostForm::new(Start::Edit(0, host), Vec::new(), Vec::new(), cx));
     again.update(cx, |f, cx| {
-        assert!(f.forward_agent);
+        assert!(f.forward_agent && f.forward_x11);
         assert_eq!(f.forwards.read(cx).value(), "L8080:db:5432, D1080");
     });
 }

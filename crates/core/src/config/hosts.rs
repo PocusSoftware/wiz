@@ -50,6 +50,9 @@ pub struct Host {
     /// Lets programs on the server use the local ssh-agent's keys, like `ssh -A`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub forward_agent: bool,
+    /// Shows graphical programs from the server on the local X server, like `ssh -X`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub forward_x11: bool,
     /// Started whenever the host is connected, stopped with its connection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwards: Vec<Forward>,

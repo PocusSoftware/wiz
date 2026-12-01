@@ -84,6 +84,7 @@ fn host(name: &str, address: &str, port: u16, user: &str, auth: AuthMethod) -> H
         tags: Vec::new(),
         startup: None,
         forward_agent: false,
+        forward_x11: false,
         forwards: Vec::new(),
         auth,
     }

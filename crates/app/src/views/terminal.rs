@@ -60,6 +60,9 @@ pub struct TerminalView {
     strip_boot_until: Option<std::time::Instant>,
     /// Enter asks for another reconnect attempt.
     retry_ready: bool,
+    /// Keep the content on the next `attach`: it was restored after a restart, not left
+    /// behind by a shell that dropped.
+    keep_content: bool,
     /// Command this terminal runs instead of a login shell (`docker exec`), re-run on reconnect.
     pub command: Option<String>,
     /// The host's startup command, typed once the shell has drawn its prompt.
@@ -114,12 +117,32 @@ impl TerminalView {
             notice: None,
             retry_ready: false,
             strip_boot_until: None,
+            keep_content: false,
             command: None,
             startup: None,
             startup_seq: 0,
         };
         this.pump(events, cx);
         this
+    }
+
+    /// A terminal showing `content` from before a restart (`Terminal::to_ansi`), waiting for
+    /// `attach` to give it a shell again.
+    pub fn restored(content: &str, command: Option<String>, cx: &mut Context<Self>) -> Self {
+        let (input, _) = mpsc::channel(1);
+        let (_, events) = mpsc::channel(1);
+        let mut this = Self::new(Shell { input, events }, None, cx);
+        this.term.advance(content.as_bytes());
+        this.term.advance(b"\r\n");
+        this.command = command;
+        this.keep_content = true;
+        this.notice = Some("Reconnecting...".into());
+        this
+    }
+
+    /// Scrollback and screen with their colors, to restore after a restart.
+    pub fn content(&self) -> String {
+        self.term.to_ansi()
     }
 
     /// Feed shell events into the terminal until the stream ends.
@@ -172,11 +195,14 @@ impl TerminalView {
         self.lost = false;
         self.notice = None;
         self.retry_ready = false;
-        // Start from a clean terminal: the old screen and scrollback belong to the dead shell.
         self.term.advance(wiz_core::terminal::RESET_MODES);
-        self.term.advance(wiz_core::terminal::CLEAR_ALL);
-        self.term.term.selection = None;
-        self.term.term.scroll_display(Scroll::Bottom);
+        // Start from a clean terminal: the old screen and scrollback belong to the dead
+        // shell. Content restored after a restart is what the user came back for.
+        if !std::mem::take(&mut self.keep_content) {
+            self.term.advance(wiz_core::terminal::CLEAR_ALL);
+            self.term.term.selection = None;
+            self.term.term.scroll_display(Scroll::Bottom);
+        }
         // A server that is still booting prints a notice even to users it lets in.
         self.strip_boot_until =
             Some(std::time::Instant::now() + std::time::Duration::from_secs(10));

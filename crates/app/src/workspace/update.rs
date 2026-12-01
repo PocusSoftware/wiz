@@ -68,7 +68,10 @@ impl Workspace {
                 .spawn(async move { crate::update::install(&release) })
                 .await;
             match r {
-                Ok(()) => cx.update(|cx| cx.quit()),
+                Ok(()) => {
+                    this.update(cx, |t, cx| t.save_for_restart(cx)).ok();
+                    cx.update(|cx| cx.quit());
+                }
                 Err(e) => {
                     this.update(cx, |t, cx| {
                         t.overlay = Some(Overlay::Update {
@@ -128,7 +131,7 @@ impl Workspace {
                     .text_xs()
                     .text_color(c(palette().muted))
                     .child(format!(
-                        "You have {CURRENT}. Updating closes open sessions and restarts Wiz."
+                        "You have {CURRENT}. Updating restarts Wiz. Open terminals come back with their content and reconnect."
                     )),
             )
             .when_some(error, |d, e| {

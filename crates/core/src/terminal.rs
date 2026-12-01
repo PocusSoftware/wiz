@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 
 use crate::locked;
 
@@ -337,6 +337,59 @@ impl Terminal {
         Some(out)
     }
 
+    /// Scrollback and screen as text with its colors and styles, to be fed to a new terminal
+    /// after a restart. Lines that wrapped stay one line, so it reflows at another width.
+    pub fn to_ansi(&self) -> String {
+        use alacritty_terminal::index::{Column, Line};
+        use alacritty_terminal::term::cell::Flags;
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let top = -i32::try_from(grid.history_size()).unwrap_or(0);
+        let bottom = i32::try_from(grid.screen_lines()).unwrap_or(0);
+        let mut out = String::new();
+        let mut style = String::new();
+        let mut pending_newlines = 0;
+        for l in top..bottom {
+            let row = &grid[Line(l)];
+            let wraps = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            let end = if wraps {
+                cols
+            } else {
+                (0..cols)
+                    .rev()
+                    .find(|&c| {
+                        let cell = &row[Column(c)];
+                        cell.c != ' ' || cell.bg != Color::Named(NamedColor::Background)
+                    })
+                    .map_or(0, |c| c + 1)
+            };
+            if end > 0 {
+                out.push_str(&"\r\n".repeat(pending_newlines));
+                pending_newlines = 0;
+            }
+            for c in 0..end {
+                let cell = &row[Column(c)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let sgr = sgr(cell);
+                if sgr != style {
+                    out.push_str(&sgr);
+                    style = sgr;
+                }
+                out.push(cell.c);
+                out.extend(cell.zerowidth().into_iter().flatten());
+            }
+            if !wraps {
+                pending_newlines += 1;
+            }
+        }
+        if !style.is_empty() {
+            out.push_str("\x1b[0m");
+        }
+        out
+    }
+
     /// Visible screen as plain text, trailing blanks trimmed. Handy for tests.
     pub fn screen_text(&self) -> String {
         use alacritty_terminal::index::{Column, Line};
@@ -350,6 +403,40 @@ impl Terminal {
         }
         out
     }
+}
+
+/// The escape sequence that sets the style of `cell`, starting from the default.
+fn sgr(cell: &alacritty_terminal::term::cell::Cell) -> String {
+    use alacritty_terminal::term::cell::Flags;
+    let mut codes = vec!["0".to_string()];
+    for (flag, code) in [
+        (Flags::BOLD, "1"),
+        (Flags::DIM, "2"),
+        (Flags::ITALIC, "3"),
+        (Flags::UNDERLINE, "4"),
+        (Flags::INVERSE, "7"),
+        (Flags::HIDDEN, "8"),
+        (Flags::STRIKEOUT, "9"),
+    ] {
+        if cell.flags.contains(flag) {
+            codes.push(code.into());
+        }
+    }
+    for (color, base) in [(cell.fg, 30), (cell.bg, 40)] {
+        match color {
+            Color::Named(n) if (n as usize) < 8 => codes.push((base + n as usize).to_string()),
+            Color::Named(n) if (n as usize) < 16 => {
+                codes.push((base + 60 + n as usize - 8).to_string());
+            }
+            Color::Named(_) => {}
+            Color::Indexed(i) => codes.push(format!("{};5;{i}", base + 8)),
+            Color::Spec(rgb) => codes.push(format!("{};2;{};{};{}", base + 8, rgb.r, rgb.g, rgb.b)),
+        }
+    }
+    if codes.len() == 1 {
+        return String::new();
+    }
+    format!("\x1b[{}m", codes.join(";"))
 }
 
 #[cfg(test)]
@@ -499,5 +586,33 @@ mod tests {
         // An uppercase letter makes it case-sensitive.
         assert_eq!(t.find("Error").len(), 1);
         assert!(t.find("").is_empty());
+    }
+
+    #[test]
+    fn content_comes_back_with_its_colors() {
+        let mut t = Terminal::new(20, 4);
+        t.advance(b"plain\r\n\x1b[1;31mred\x1b[0m and \x1b[38;2;1;2;3mrgb\x1b[0m\r\n");
+        t.advance(b"a line long enough to wrap\r\n\x1b[44m   \x1b[0m\r\nlast");
+        let saved = t.to_ansi();
+        let mut back = Terminal::new(20, 4);
+        back.advance(saved.as_bytes());
+        assert_eq!(back.screen_text(), t.screen_text());
+        let history = |t: &Terminal| {
+            use alacritty_terminal::index::{Column, Line};
+            let g = t.term.grid();
+            (
+                g.history_size(),
+                g[Line(-2)][Column(0)].fg,
+                g[Line(-2)][Column(0)].flags,
+            )
+        };
+        assert_eq!(history(&back), history(&t));
+        assert_eq!(back.term.grid().history_size(), 2);
+        assert!(saved.contains("\x1b[0;1;31mred"), "{saved:?}");
+        assert!(saved.contains("38;2;1;2;3"), "{saved:?}");
+        assert!(
+            saved.contains("a line long enough to wrap"),
+            "wrapped lines stay one"
+        );
     }
 }
