@@ -188,7 +188,7 @@ impl Workspace {
         };
         let Some(conn) = pane.conn.clone() else {
             let id = *id;
-            return self.open_local_shell(Some(id), window, cx);
+            return self.open_local_shell(Some(id), None, window, cx);
         };
         if conn.is_closed() {
             self.set_status("The connection for this pane has closed.", true);
@@ -225,7 +225,7 @@ impl Workspace {
             return;
         }
         if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
-            self.open_local_shell(Some(id), window, cx);
+            self.open_local_shell(Some(id), None, window, cx);
         }
     }
 

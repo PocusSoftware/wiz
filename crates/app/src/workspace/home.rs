@@ -240,7 +240,7 @@ impl Workspace {
                 "local-terminal",
                 "terminal",
                 "Local terminal",
-                |t, w, cx| t.open_local_shell(None, w, cx),
+                |t, w, cx| t.open_local_shell(None, None, w, cx),
                 cx,
             ))
             .child(self.local_row(

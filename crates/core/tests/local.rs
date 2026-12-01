@@ -7,7 +7,9 @@ use wiz_core::session::ShellEvent;
 
 #[tokio::test]
 async fn local_shell_runs_a_command_and_exits() {
-    let mut shell = wiz_core::local::open_shell(80, 24).await.expect("open");
+    let mut shell = wiz_core::local::open_shell(80, 24, None)
+        .await
+        .expect("open");
     shell.send(b"echo wiz-$((40+2))\r".to_vec()).await;
     shell.send(b"exit\r".to_vec()).await;
     let mut out = Vec::new();

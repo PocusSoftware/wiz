@@ -465,7 +465,9 @@ impl Workspace {
                     .justify_center()
                     .child(
                         icon_button("new-tab", "plus", "New local terminal", palette().muted)
-                            .on_click(cx.listener(|t, _, w, cx| t.open_local_shell(None, w, cx))),
+                            .on_click(
+                                cx.listener(|t, _, w, cx| t.open_local_shell(None, None, w, cx)),
+                            ),
                     )
             }))
             .child(crate::platform::title_bar(

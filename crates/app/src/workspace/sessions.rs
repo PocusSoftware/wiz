@@ -75,15 +75,20 @@ impl Workspace {
         .detach();
     }
 
-    /// Open a shell on this computer as a new tab, or as a new pane of tab `split_into`.
-    pub(super) fn open_local_shell(
+    /// Open a shell on this computer, in `dir` when given, as a new tab, or as a new pane of tab
+    /// `split_into`.
+    pub fn open_local_shell(
         &mut self,
         split_into: Option<u64>,
+        dir: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.spawn_in(window, async move |this, cx| {
-            let r = runtime::spawn(wiz_core::local::open_shell(100, 30)).await;
+            let r = runtime::spawn(async move {
+                wiz_core::local::open_shell(100, 30, dir.as_deref()).await
+            })
+            .await;
             this.update_in(cx, |this, window, cx| match r {
                 Ok(shell) => {
                     let view = cx.new(|cx| TerminalView::new(shell, None, cx));

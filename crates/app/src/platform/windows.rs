@@ -256,6 +256,62 @@ pub fn system_look(window: &Window) -> (bool, bool) {
     )
 }
 
+const FOLDER_MENU: [(&str, &str); 2] = [
+    (r"HKCU\Software\Classes\Directory\shell\Wiz", "%1"),
+    (
+        r"HKCU\Software\Classes\Directory\Background\shell\Wiz",
+        "%V",
+    ),
+];
+
+fn reg(args: &[&str]) -> std::io::Result<()> {
+    let out = wiz_core::process::command("reg").args(args).output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(
+        String::from_utf8_lossy(&out.stderr).trim().to_string(),
+    ))
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as on macOS and Linux, where there is no menu to edit"
+)]
+pub fn folder_menu() -> Option<bool> {
+    Some(reg(&["query", &format!(r"{}\command", FOLDER_MENU[0].0)]).is_ok())
+}
+
+pub fn set_folder_menu(on: bool) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?.display().to_string();
+    for (key, arg) in FOLDER_MENU {
+        if !on {
+            reg(&["delete", key, "/f"])?;
+            continue;
+        }
+        let command = format!("\"{exe}\" --cwd \"{arg}\"");
+        reg(&["add", key, "/ve", "/d", "Open in Wiz", "/f"])?;
+        reg(&[
+            "add",
+            key,
+            "/v",
+            "Icon",
+            "/d",
+            &format!("\"{exe}\",0"),
+            "/f",
+        ])?;
+        reg(&[
+            "add",
+            &format!(r"{key}\command"),
+            "/ve",
+            "/d",
+            &command,
+            "/f",
+        ])?;
+    }
+    Ok(())
+}
+
 pub fn update_target() -> Option<PathBuf> {
     if cfg!(debug_assertions) {
         None

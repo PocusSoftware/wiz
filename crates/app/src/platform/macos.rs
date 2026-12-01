@@ -276,6 +276,18 @@ pub fn system_look(_: &Window) -> (bool, bool) {
     (best.is_some_and(|name| *name == *dark), high)
 }
 
+pub fn folder_menu() -> Option<bool> {
+    None
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as on Windows, where writing the registry can fail"
+)]
+pub fn set_folder_menu(_: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
 pub fn update_target() -> Option<PathBuf> {
     if cfg!(debug_assertions) {
         return None;

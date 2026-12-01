@@ -527,6 +527,16 @@ impl SettingsView {
                 |s, v| s.block_quit = Some(v),
                 cx,
             ))
+            .children(self.folder_menu.map(|on| {
+                Self::row(
+                    "Open in Wiz in the folder menu",
+                    "Adds Open in Wiz to the right-click menu of folders, which opens a local \
+                     terminal there.",
+                    checkbox("n-folder-menu", on, "").on_click(
+                        cx.listener(move |t, _: &ClickEvent, _, cx| t.set_folder_menu(!on, cx)),
+                    ),
+                )
+            }))
             .child(self.stepper(
                 "n-timeout",
                 "Connect timeout",

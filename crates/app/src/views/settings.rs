@@ -125,6 +125,8 @@ pub struct SettingsView {
     snippet_command: Entity<TextInput>,
     /// Index of the snippet the form is editing, `None` when it adds a new one.
     editing: Option<usize>,
+    /// Whether "Open in Wiz" is in the folder menu; `None` where the OS has no such menu to edit.
+    folder_menu: Option<bool>,
 }
 
 fn unquote(s: &str) -> &str {
@@ -172,6 +174,7 @@ impl SettingsView {
             snippet_name: make("Disk usage", cx),
             snippet_command: make("df -h", cx),
             editing: None,
+            folder_menu: crate::platform::folder_menu(),
         };
         this.load_inputs(cx);
         cx.subscribe(&this.blur, |t, _, ev: &SliderEvent, cx| match *ev {
@@ -332,6 +335,14 @@ impl SettingsView {
                 t.apply(cx, move |s| set(s, !on));
             })),
         )
+    }
+
+    fn set_folder_menu(&mut self, on: bool, cx: &mut Context<Self>) {
+        match crate::platform::set_folder_menu(on) {
+            Ok(()) => self.folder_menu = crate::platform::folder_menu(),
+            Err(e) => self.error = Some(format!("Folder menu: {e}").into()),
+        }
+        cx.notify();
     }
 
     #[expect(

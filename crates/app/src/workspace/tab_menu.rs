@@ -180,7 +180,7 @@ impl Workspace {
         };
         let command = pane.view.read(cx).command.clone();
         let Some(conn) = pane.conn.clone() else {
-            return self.open_local_shell(None, window, cx);
+            return self.open_local_shell(None, None, window, cx);
         };
         let (label, password) = (label.to_string(), pane.password.clone());
         self.open_shell(label, conn, password, command, window, cx);

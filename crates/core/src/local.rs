@@ -22,10 +22,13 @@ const CHILD: usize = 1;
 /// Most bytes read per wakeup, so keystrokes and resizes are not starved by a flood of output.
 const READ_BURST: usize = 64 * 1024;
 
-/// Start the user's login shell in a PTY, in the home folder.
-pub async fn open_shell(cols: u16, rows: u16) -> Result<Shell> {
+/// Start the user's login shell in a PTY, in `dir` when it is a folder, else the home folder.
+pub async fn open_shell(cols: u16, rows: u16, dir: Option<&std::path::Path>) -> Result<Shell> {
     let mut options = Options {
-        working_directory: std::env::home_dir(),
+        working_directory: dir
+            .filter(|d| d.is_dir())
+            .map(std::path::Path::to_path_buf)
+            .or_else(std::env::home_dir),
         ..Options::default()
     };
     options.env.insert("TERM".into(), "xterm-256color".into());

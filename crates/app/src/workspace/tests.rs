@@ -1276,7 +1276,7 @@ fn files_open_beside_the_shell(cx: &mut TestAppContext) {
 fn a_local_terminal_opens_as_a_tab_and_beside_itself(cx: &mut TestAppContext) {
     let _g = setup();
     let (root, cx) = open_root(cx);
-    root.update_in(cx, |r, w, cx| r.open_local_shell(None, w, cx));
+    root.update_in(cx, |r, w, cx| r.open_local_shell(None, None, w, cx));
     wait(cx, &root, "a local terminal tab", |r, _| r.tabs.len() == 1);
     root.update_in(cx, Workspace::split_local_shell);
     wait(cx, &root, "a second local pane", |r, _| {
