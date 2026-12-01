@@ -1833,3 +1833,42 @@ fn a_hosts_forwards_start_with_it_and_a_taken_port_is_reported(cx: &mut TestAppC
     std::io::Read::read_exact(&mut sock, &mut banner).unwrap();
     assert_eq!(&banner, b"SSH-2.0");
 }
+
+#[gpui::test]
+fn a_signal_from_the_tab_menu_ends_the_remote_shell(cx: &mut TestAppContext) {
+    let _g = setup();
+    if !docker() {
+        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
+        return;
+    }
+    let (root, cx) = open_root(cx);
+    cx.dispatch_action(QuickConnect);
+    type_text(cx, "tester@127.0.0.1:2222");
+    cx.simulate_keystrokes("tab");
+    type_text(cx, "hunter2");
+    cx.simulate_keystrokes("enter");
+    wait(cx, &root, "the quick connect shell", |r, _| {
+        term(r).is_some()
+    });
+    let id = root.read_with(cx, |r, _| r.tabs[0].id);
+    root.update_in(cx, |r, w, cx| {
+        r.open_tab_menu(id, gpui::point(px(100.), px(100.)), w, cx)
+    });
+    cx.run_until_parked();
+    // Rows: pin, rename, duplicate, then "Send signal".
+    cx.simulate_click(gpui::point(px(150.), px(195.)), gpui::Modifiers::none());
+    assert!(root.read_with(cx, |r, _| r.tab_signals));
+    // The first signal is hang up, which ends the login shell.
+    cx.simulate_click(gpui::point(px(150.), px(117.)), gpui::Modifiers::none());
+    assert!(root.read_with(cx, |r, _| r.tab_menu.is_none()));
+    // The app looks for 5 s whether the connection dropped before closing the tab.
+    for _ in 0..200 {
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+        if root.read_with(cx, |r, _| r.tabs.is_empty()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the shell kept running");
+}

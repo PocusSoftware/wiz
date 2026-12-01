@@ -11,7 +11,7 @@ use wiz_core::hostkey::{HostKeyVerifier, RejectUnknown, TrustPrompt};
 use wiz_core::secrets::Secret;
 #[cfg(target_os = "macos")]
 use wiz_core::secrets::{Kind, keychain};
-use wiz_core::session::{Connection, Credentials, Options, Shell, ShellEvent};
+use wiz_core::session::{Connection, Credentials, Options, Shell, ShellEvent, ShellInput, Sig};
 use wiz_core::{Error, terminal::Terminal};
 
 macro_rules! gate {
@@ -934,4 +934,34 @@ async fn a_closed_connection_frees_its_local_ports_while_still_held() {
     assert!(freed, "the port stayed taken");
     connect().await.forward(&forward).await.unwrap();
     drop(old);
+}
+
+#[tokio::test]
+async fn a_signal_ends_the_sessions_command() {
+    gate!();
+    let d = tempfile::tempdir().unwrap();
+    let c = Connection::connect(
+        &host(2222, AuthMethod::Password),
+        &Credentials::Password(Secret::new("hunter2").unwrap()),
+        verifier(&d, Arc::new(TrustAll)),
+    )
+    .await
+    .unwrap();
+    let mut shell = c.open_shell(80, 24, Some("sleep 60")).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    shell
+        .input
+        .send(ShellInput::Signal(Sig::TERM))
+        .await
+        .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(ev) = shell.events.recv().await {
+            if let ShellEvent::Exit(_) = ev {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the command kept running");
+    assert!(!c.is_closed());
 }

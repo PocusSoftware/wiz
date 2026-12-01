@@ -18,6 +18,7 @@ use crate::secrets::{self, Kind, Secret};
 use crate::{Error, Result};
 pub use agent::set_socket as set_agent_socket;
 pub use auth::{AuthPrompt, Question};
+pub use russh::Sig;
 
 #[derive(Clone)]
 pub enum Credentials {
@@ -385,6 +386,7 @@ impl Connection {
                     ShellInput::Resize { cols, rows } => {
                         writer.window_change(cols.into(), rows.into(), 0, 0).await
                     }
+                    ShellInput::Signal(sig) => writer.signal(sig).await,
                     ShellInput::Close => break,
                 };
                 if r.is_err() {
@@ -442,7 +444,13 @@ impl Connection {
 #[derive(Debug)]
 pub enum ShellInput {
     Data(Vec<u8>),
-    Resize { cols: u16, rows: u16 },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
+    /// Sent to the session's own process (the login shell or the command), not to a
+    /// program running inside it. Local shells ignore it.
+    Signal(Sig),
     Close,
 }
 

@@ -43,7 +43,7 @@ use wiz_core::config::{AuthMethod, Config, Forward, Host};
 use wiz_core::docker::{self, Backend};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::{self, Kind, Secret, Store};
-use wiz_core::session::{AuthPrompt, Connection, Credentials, Options, Question};
+use wiz_core::session::{AuthPrompt, Connection, Credentials, Options, Question, Sig};
 
 use crate::dialogs::code::{CodeDialog, CodeEvent};
 use crate::dialogs::host_form::{FormEvent, HostForm, Start};
@@ -299,6 +299,8 @@ pub struct Workspace {
     active: usize,
     /// Right-click menu of a tab: its id, and where the mouse was.
     tab_menu: Option<(u64, gpui::Point<Pixels>)>,
+    /// The tab menu lists the signals to send instead of its items.
+    tab_signals: bool,
     /// The menu of the split button, where the mouse was: pick the server for a new pane.
     split_menu: Option<gpui::Point<Pixels>>,
     /// The right-click menu of the host list, where the mouse was, and the account of the
@@ -468,6 +470,7 @@ impl Workspace {
             tabs: vec![],
             active: 0,
             tab_menu: None,
+            tab_signals: false,
             split_menu: None,
             hosts_menu: None,
             renaming: None,

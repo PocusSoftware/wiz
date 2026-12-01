@@ -21,7 +21,7 @@ use gpui::{
 };
 use tokio::sync::mpsc;
 use wiz_core::secrets::Secret;
-use wiz_core::session::{Shell, ShellEvent, ShellInput};
+use wiz_core::session::{Shell, ShellEvent, ShellInput, Sig};
 use wiz_core::terminal::{Link, Match, Terminal};
 
 use crate::theme::*;
@@ -149,6 +149,11 @@ impl TerminalView {
             None::<()>
         })
         .detach();
+    }
+
+    /// Send `sig` to the remote session's own process.
+    pub fn signal(&self, sig: Sig) {
+        let _ = self.input.try_send(ShellInput::Signal(sig));
     }
 
     /// Show (or clear) the status line. With `retry`, Enter asks for another attempt.

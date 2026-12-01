@@ -39,6 +39,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.tab_menu = Some((id, at));
+        self.tab_signals = false;
         // Take keyboard focus from the terminal so Escape reaches the menu.
         window.focus(&self.focus, cx);
         cx.notify();
@@ -56,6 +57,7 @@ impl Workspace {
 
     pub(super) fn close_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tab_menu = None;
+        self.tab_signals = false;
         self.split_menu = None;
         self.hosts_menu = None;
         if self.page == Page::Tab {
@@ -284,6 +286,33 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The signals the tab menu offers for the focused remote shell of tab `id`. They reach
+    /// the session's own process (the login shell or the tab's command).
+    fn signal_menu(&self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let signals = [
+            ("Hang up (HUP)", Sig::HUP),
+            ("Interrupt (INT)", Sig::INT),
+            ("Terminate (TERM)", Sig::TERM),
+            ("Kill (KILL)", Sig::KILL),
+        ];
+        let items: Vec<_> = signals
+            .into_iter()
+            .enumerate()
+            .map(|(i, (text, sig))| {
+                Self::menu_item(("tm-sig", i), text).on_click(cx.listener(move |t, _, w, cx| {
+                    if let Some(TabKind::Terminal(term)) =
+                        t.tabs.iter().find(|t| t.id == id).map(|t| &t.kind)
+                        && let Some(pane) = term.focused_shell()
+                    {
+                        pane.view.read(cx).signal(sig.clone());
+                    }
+                    t.close_tab_menu(w, cx);
+                }))
+            })
+            .collect();
+        self.menu_overlay(id as usize, at, Anchor::TopLeft, MENU_W, items, cx)
+    }
+
     /// The open menu: the split button's, the host list's, or the right-click menu of a tab.
     pub(super) fn tab_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(at) = self.split_menu {
@@ -294,6 +323,9 @@ impl Workspace {
         }
         let (id, at) = self.tab_menu?;
         let tab = self.tabs.iter().find(|t| t.id == id)?;
+        if self.tab_signals {
+            return Some(self.signal_menu(id, at, cx));
+        }
         let mut items = vec![
             Self::menu_item("tm-pin", if tab.pinned { "Unpin tab" } else { "Pin tab" }).on_click(
                 cx.listener(move |t, _, w, cx| {
@@ -313,6 +345,16 @@ impl Workspace {
                     t.duplicate_tab(id, w, cx);
                 },
             )));
+        }
+        if let TabKind::Terminal(t) = &tab.kind
+            && t.focused_shell().is_some_and(|p| p.conn.is_some())
+        {
+            items.push(
+                Self::menu_item("tm-signal", "Send signal").on_click(cx.listener(|t, _, _, cx| {
+                    t.tab_signals = true;
+                    cx.notify();
+                })),
+            );
         }
         // Put this tab's panes into the split of another tab.
         for o in self.tabs.iter().filter(|o| o.id != id) {

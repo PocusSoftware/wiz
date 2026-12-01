@@ -108,6 +108,7 @@ fn run(
             match commands.try_recv() {
                 Ok(ShellInput::Data(d)) => pending.extend_from_slice(&d),
                 Ok(ShellInput::Resize { cols, rows }) => pty.on_resize(window_size(cols, rows)),
+                Ok(ShellInput::Signal(_)) => {}
                 Ok(ShellInput::Close) | Err(TryRecvError::Disconnected) => break 'run None,
                 Err(TryRecvError::Empty) => break,
             }
