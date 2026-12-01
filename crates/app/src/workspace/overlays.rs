@@ -52,7 +52,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(gpui::hsla(0., 0., 0., 0.6))
+                    .bg(scrim())
                     // Clicks, hovers and scrolls stop here, not on the window behind.
                     .occlude()
                     .when_some(dismiss, |d, f| d.on_mouse_down(MouseButton::Left, f))

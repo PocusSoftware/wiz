@@ -1556,6 +1556,26 @@ fn hosts_page_lists_pinned_then_groups_then_the_rest() {
 }
 
 #[test]
+fn hosts_move_only_within_their_section() {
+    use home::move_host;
+    let mut hosts = vec![
+        named("a", "a", None, false),
+        named("b", "b", Some("prod"), false),
+        named("c", "c", None, false),
+        named("d", "d", None, false),
+    ];
+    let names = |hosts: &[Host]| hosts.iter().map(|h| h.name.clone()).collect::<Vec<_>>();
+    assert!(move_host(&mut hosts, 3, 0));
+    assert_eq!(names(&hosts), ["d", "a", "b", "c"]);
+    assert!(move_host(&mut hosts, 0, 3));
+    assert_eq!(names(&hosts), ["a", "b", "c", "d"]);
+    assert!(!move_host(&mut hosts, 0, 1));
+    assert!(!move_host(&mut hosts, 2, 2));
+    assert!(!move_host(&mut hosts, 0, 9));
+    assert_eq!(names(&hosts), ["a", "b", "c", "d"]);
+}
+
+#[test]
 fn folded_folders_hide_their_hosts_until_a_search() {
     use home::{Section, is_folded, listed, sections};
     let hosts = vec![

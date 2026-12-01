@@ -24,6 +24,40 @@ pub(super) enum Section {
     Other,
 }
 
+#[derive(Clone)]
+pub(super) struct DraggedHost {
+    account: String,
+    section: Section,
+    label: SharedString,
+}
+
+impl Render for DraggedHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::widgets::drag_chip(self.label.clone())
+    }
+}
+
+fn section_of(h: &Host) -> Section {
+    match (&h.group, h.pinned) {
+        (_, true) => Section::Pinned,
+        (Some(g), false) => Section::Group(g.clone()),
+        (None, false) => Section::Other,
+    }
+}
+
+pub(super) fn move_host(hosts: &mut Vec<Host>, from: usize, to: usize) -> bool {
+    if from == to
+        || from >= hosts.len()
+        || to >= hosts.len()
+        || section_of(&hosts[from]) != section_of(&hosts[to])
+    {
+        return false;
+    }
+    let host = hosts.remove(from);
+    hosts.insert(to, host);
+    true
+}
+
 /// Whether `h` matches the search: its name, address, folder or a tag contains `query`, ignoring
 /// case. An empty search matches every host.
 pub(super) fn matches(h: &Host, query: &str) -> bool {
@@ -39,11 +73,6 @@ pub(super) fn matches(h: &Host, query: &str) -> bool {
 /// The hosts matching `query` as indices into `hosts`, by section: pinned first, then
 /// each folder by name, then the rest. Empty sections are left out.
 pub(super) fn sections(hosts: &[Host], query: &str) -> Vec<(Section, Vec<usize>)> {
-    let section = |h: &Host| match (&h.group, h.pinned) {
-        (_, true) => Section::Pinned,
-        (Some(g), false) => Section::Group(g.clone()),
-        (None, false) => Section::Other,
-    };
     let shown: Vec<usize> = (0..hosts.len())
         .filter(|&i| matches(&hosts[i], query))
         .collect();
@@ -61,7 +90,7 @@ pub(super) fn sections(hosts: &[Host], query: &str) -> Vec<(Section, Vec<usize>)
             let members: Vec<usize> = shown
                 .iter()
                 .copied()
-                .filter(|&i| section(&hosts[i]) == s)
+                .filter(|&i| section_of(&hosts[i]) == s)
                 .collect();
             (!members.is_empty()).then_some((s, members))
         })
@@ -119,6 +148,16 @@ impl Workspace {
     pub(super) fn shown(&self, cx: &App) -> Vec<usize> {
         let query = self.search.read(cx).value();
         listed(&sections(&self.cfg.hosts, query), &self.folded, query)
+    }
+
+    fn drop_host(&mut self, account: &str, to: usize, cx: &mut Context<Self>) {
+        let Some(from) = self.cfg.hosts.iter().position(|h| h.account() == account) else {
+            return;
+        };
+        if move_host(&mut self.cfg.hosts, from, to) {
+            self.save_config(cx);
+            cx.notify();
+        }
     }
 
     /// Fold folder `name` down to its title, or unfold it.
@@ -429,6 +468,25 @@ impl Workspace {
                     t.open_hosts_menu(ev.position, Some(account.clone()), w, cx);
                 })
             })
+            .on_drag(
+                DraggedHost {
+                    account: account.clone(),
+                    section: section_of(h),
+                    label: privacy::redact(&h.name).into_owned().into(),
+                },
+                |d, _, _, cx| cx.new(|_| d.clone()),
+            )
+            .drag_over::<DraggedHost>({
+                let section = section_of(h);
+                move |s, d, _, _| {
+                    if d.section == section {
+                        s.bg(c(palette().active))
+                    } else {
+                        s
+                    }
+                }
+            })
+            .on_drop(cx.listener(move |t, d: &DraggedHost, _, cx| t.drop_host(&d.account, ix, cx)))
             .on_click(cx.listener(move |t, ev: &ClickEvent, w, cx| {
                 if !wide || ev.click_count() >= 2 {
                     t.open_host(ix, Open::Shell, w, cx);

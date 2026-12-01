@@ -352,6 +352,10 @@ pub fn bg_fill() -> Hsla {
     }
 }
 
+pub fn scrim() -> Hsla {
+    with_alpha(0x000000, if is_dark() { 0.6 } else { 0.25 })
+}
+
 /// Buttons, the active tab, the cursor, focus.
 pub fn accent() -> u32 {
     if MONOCHROME.load(Ordering::Relaxed) {
@@ -651,6 +655,18 @@ mod tests {
         set_blur(false);
         assert_eq!(backdrop(), c(LIGHT.bg));
         assert_eq!(bg_fill(), c(LIGHT.bg));
+        set_look(Appearance::System, Contrast::System);
+    }
+
+    #[test]
+    fn scrim_is_lighter_in_light_mode() {
+        let _g = crate::testing::GLOBALS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        set_look(Appearance::Dark, Contrast::Standard);
+        assert_eq!(scrim().a, 0.6);
+        set_look(Appearance::Light, Contrast::Standard);
+        assert!(scrim().a < 0.3);
         set_look(Appearance::System, Contrast::System);
     }
 
