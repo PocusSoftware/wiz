@@ -12,6 +12,15 @@ pub struct Snapshot {
     pub tabs: Vec<Tab>,
     /// Index into `tabs` of the tab that was open.
     pub active: usize,
+    #[serde(default)]
+    pub groups: Vec<Group>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub name: String,
+    pub color: usize,
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -20,6 +29,8 @@ pub struct Tab {
     /// Given with Rename.
     pub name: Option<String>,
     pub pinned: bool,
+    #[serde(default)]
+    pub group: Option<usize>,
     pub panes: Vec<Pane>,
 }
 

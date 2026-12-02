@@ -17,6 +17,8 @@ mod sessions;
 mod snippets;
 mod split;
 mod stats;
+mod tab_groups;
+mod tab_list;
 mod tab_menu;
 mod tabs;
 #[cfg(test)]
@@ -256,6 +258,14 @@ struct Tab {
     /// Account of the host a Docker or files tab was opened for, so the hosts page can
     /// list it. Terminals go by their panes instead.
     account: Option<String>,
+    group: Option<u64>,
+}
+
+struct TabGroup {
+    id: u64,
+    name: SharedString,
+    color: usize,
+    collapsed: bool,
 }
 
 /// Runs once the secrets file is unlocked.
@@ -302,6 +312,7 @@ pub struct Workspace {
     cfg_path: PathBuf,
     conns: HashMap<String, Live>,
     tabs: Vec<Tab>,
+    groups: Vec<TabGroup>,
     active: usize,
     /// Right-click menu of a tab: its id, and where the mouse was.
     tab_menu: Option<(u64, gpui::Point<Pixels>)>,
@@ -312,6 +323,7 @@ pub struct Workspace {
     /// The right-click menu of the host list, where the mouse was, and the account of the
     /// host it was opened on (none for the empty part of the list).
     hosts_menu: Option<(gpui::Point<Pixels>, Option<String>)>,
+    tab_list: Option<gpui::Point<Pixels>>,
     /// A tab being renamed in place: its id, the name field, and the blur watch that
     /// saves when focus leaves it.
     renaming: Option<(u64, Entity<TextInput>, gpui::Subscription)>,
@@ -476,11 +488,13 @@ impl Workspace {
             cfg_path,
             conns: HashMap::new(),
             tabs: vec![],
+            groups: Vec::new(),
             active: 0,
             tab_menu: None,
             tab_signals: false,
             split_menu: None,
             hosts_menu: None,
+            tab_list: None,
             renaming: None,
             page: Page::Home,
             settings: None,

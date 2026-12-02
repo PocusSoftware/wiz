@@ -49,6 +49,7 @@ impl Workspace {
     fn take_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<Moved> {
         let ix = self.tabs.iter().position(|t| t.id == id)?;
         let tab = self.tabs.remove(ix);
+        self.prune_groups();
         let mut accounts: Vec<String> = tab.account.iter().cloned().collect();
         if let TabKind::Terminal(t) = &tab.kind {
             accounts.extend(
@@ -109,6 +110,7 @@ impl Workspace {
         }
         tab.id = self.next_tab;
         self.next_tab += 1;
+        tab.group = None;
         self.tabs.push(tab);
         self.select_tab(self.tabs.len() - 1, window, cx);
         window.activate_window();

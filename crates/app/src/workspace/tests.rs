@@ -877,6 +877,116 @@ fn settings_close_back_to_where_they_opened(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_groups_keep_their_tabs_together(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    for name in ["a", "b", "c", "d"] {
+        logs_tab(&root, cx, name);
+    }
+    let id = |cx: &mut VisualTestContext, name: &str| {
+        root.read_with(cx, |r, _| {
+            r.tabs.iter().find(|t| t.label == name).unwrap().id
+        })
+    };
+    let grouped = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |r, _| {
+            r.tabs
+                .iter()
+                .filter(|t| t.group.is_some())
+                .map(|t| t.label.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    let (b, c, d) = (id(cx, "b"), id(cx, "c"), id(cx, "d"));
+    root.update_in(cx, |r, w, cx| {
+        r.new_group(b, w, cx);
+        r.finish_rename(true, w, cx);
+    });
+    let g = root.read_with(cx, |r, _| r.groups[0].id);
+
+    root.update(cx, |r, cx| r.set_tab_group(d, Some(g), cx));
+    assert_eq!(labels(&root, cx), ["a", "b", "d", "c"]);
+    root.update(cx, |r, cx| r.move_tab(c, 1, cx));
+    assert_eq!(labels(&root, cx), ["a", "c", "b", "d"]);
+    assert_eq!(grouped(cx), ["c", "b", "d"]);
+    root.update(cx, |r, cx| r.set_tab_group(c, None, cx));
+    assert_eq!(labels(&root, cx), ["a", "b", "d", "c"]);
+    assert_eq!(grouped(cx), ["b", "d"]);
+
+    cx.dispatch_action(SelectTab(0));
+    root.update(cx, |r, cx| r.toggle_group(g, cx));
+    root.read_with(cx, |r, _| {
+        assert!(r.tab_hidden(1) && r.tab_hidden(2) && !r.tab_hidden(3));
+        assert_eq!(r.strip_item(1), 1);
+        assert_eq!(r.strip_item(3), 2);
+    });
+    cx.dispatch_action(SelectTab(2));
+    assert!(root.read_with(cx, |r, _| !r.groups[0].collapsed && !r.tab_hidden(1)));
+    assert_eq!(root.read_with(cx, |r, _| r.strip_item(2)), 3);
+
+    root.update(cx, |r, cx| r.toggle_pin_tab(b, cx));
+    assert_eq!(labels(&root, cx), ["b", "a", "d", "c"]);
+    assert_eq!(grouped(cx), ["d"]);
+    root.update_in(cx, |r, w, cx| r.close_tab(2, w, cx));
+    assert!(root.read_with(cx, |r, _| r.groups.is_empty()));
+}
+
+#[gpui::test]
+fn tabs_that_do_not_fit_are_flagged_and_listed(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    logs_tab(&root, cx, "a");
+    cx.run_until_parked();
+    assert_eq!(
+        root.read_with(cx, |r, _| r.tabs_out_of_view(px(1400.))),
+        (false, false)
+    );
+    for i in 0..7 {
+        logs_tab(&root, cx, &format!("t{i}"));
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        root.read_with(cx, |r, _| r.tabs_out_of_view(px(1400.))),
+        (false, false)
+    );
+    for i in 7..15 {
+        logs_tab(&root, cx, &format!("t{i}"));
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        root.read_with(cx, |r, _| r.tabs_out_of_view(px(1400.))),
+        (true, false)
+    );
+    cx.dispatch_action(SelectTab(0));
+    cx.run_until_parked();
+    assert_eq!(
+        root.read_with(cx, |r, _| r.tabs_out_of_view(px(1400.))),
+        (false, true)
+    );
+
+    root.update_in(cx, |r, w, cx| {
+        r.open_tab_list(gpui::point(px(900.), px(10.)), w, cx)
+    });
+    assert!(root.read_with(cx, |r, _| r.menu_open()));
+    cx.simulate_keystrokes("escape");
+    assert!(root.read_with(cx, |r, _| !r.menu_open()));
+
+    root.update_in(cx, |r, w, cx| {
+        while r.tabs.len() > 8 {
+            r.close_tab(r.tabs.len() - 1, w, cx);
+        }
+        let id = r.tabs[1].id;
+        r.new_group(id, w, cx);
+        r.finish_rename(true, w, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        root.read_with(cx, |r, _| r.tabs_out_of_view(px(1400.))),
+        (false, false)
+    );
+}
+
+#[gpui::test]
 fn select_tab_by_number_and_pin(cx: &mut TestAppContext) {
     let _g = setup();
     let (root, cx) = open_root(cx);
@@ -928,10 +1038,10 @@ fn select_tab_by_number_and_pin(cx: &mut TestAppContext) {
             first_mouse: false,
         });
     };
-    // Tabs start after the hat and are 220 px wide here: "a" is first, then "c".
-    middle(cx, 100.);
+    // Tabs start after the hat: pinned "a" is 40 px wide, then "c" at 220 px.
+    middle(cx, 60.);
     assert_eq!(labels(&root, cx), ["a", "c", "b"]);
-    middle(cx, 320.);
+    middle(cx, 150.);
     assert_eq!(labels(&root, cx), ["a", "b"]);
 
     // The right-click menu closes with Escape.
@@ -1876,20 +1986,41 @@ fn a_signal_from_the_tab_menu_ends_the_remote_shell(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAppContext) {
-    use wiz_core::restore::{self, Pane as SavedPane, Snapshot, Tab as SavedTab};
+    use wiz_core::restore::{
+        self, Group as SavedGroup, Pane as SavedPane, Snapshot, Tab as SavedTab,
+    };
     let _g = setup();
     let saved = Snapshot {
-        tabs: vec![SavedTab {
-            label: "Local".into(),
-            name: Some("build".into()),
-            pinned: true,
-            panes: vec![SavedPane {
-                account: String::new(),
-                command: None,
-                content: "\x1b[0;31mbefore the update\x1b[0m".into(),
-            }],
-        }],
+        tabs: vec![
+            SavedTab {
+                label: "Local".into(),
+                name: Some("build".into()),
+                pinned: true,
+                group: None,
+                panes: vec![SavedPane {
+                    account: String::new(),
+                    command: None,
+                    content: "\x1b[0;31mbefore the update\x1b[0m".into(),
+                }],
+            },
+            SavedTab {
+                label: "Local".into(),
+                name: None,
+                pinned: false,
+                group: Some(0),
+                panes: vec![SavedPane {
+                    account: String::new(),
+                    command: None,
+                    content: String::new(),
+                }],
+            },
+        ],
         active: 0,
+        groups: vec![SavedGroup {
+            name: "prod".into(),
+            color: 3,
+            collapsed: true,
+        }],
     };
     restore::save(&saved).unwrap();
     let (root, cx) = open_root(cx);
@@ -1905,6 +2036,10 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
     root.read_with(cx, |r, _| {
         assert!(r.tabs[0].pinned);
         assert_eq!(r.tabs[0].name.as_deref(), Some("build"));
+        assert_eq!(r.groups.len(), 1);
+        assert_eq!(r.groups[0].name.as_ref(), "prod");
+        assert!(r.groups[0].collapsed);
+        assert_eq!(r.tabs[1].group, Some(r.groups[0].id));
     });
     assert_eq!(restore::take(), None, "read once");
     // The new local shell prints its prompt under the old content, which stays.
@@ -1924,8 +2059,10 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
 
     root.read_with(cx, Workspace::save_for_restart);
     let again = restore::take().unwrap();
-    assert_eq!(again.tabs.len(), 1);
+    assert_eq!(again.tabs.len(), 2);
     assert_eq!(again.tabs[0].name.as_deref(), Some("build"));
+    assert_eq!(again.tabs[1].group, Some(0));
+    assert_eq!(again.groups[0].name, "prod");
     assert!(again.tabs[0].panes[0].content.contains("before the update"));
 }
 

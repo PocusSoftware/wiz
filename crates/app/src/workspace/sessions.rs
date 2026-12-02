@@ -185,7 +185,7 @@ impl Workspace {
     ) {
         let view = cx.new(|cx| DesktopView::new(conn, window, cx));
         self.push_tab(
-            format!("{} · desktop", host.name),
+            format!("{} · VNC", host.name),
             TabKind::Desktop(view),
             Some(host.account()),
             window,

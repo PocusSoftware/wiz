@@ -153,7 +153,7 @@ impl Workspace {
                     return;
                 };
                 window.focus(&tab.focus, cx);
-                self.tab_scroll.scroll_to_item(ix);
+                self.tab_scroll.scroll_to_item(self.strip_item(ix));
             }
         }
         cx.notify();
@@ -194,10 +194,24 @@ impl Workspace {
         }
         let k = &ev.keystroke;
         match (k.key.as_str(), k.modifiers.shift) {
-            ("left", false) => self.focus_strip(pos.saturating_sub(1), window, cx),
-            ("right", false) => self.focus_strip((pos + 1).min(self.tabs.len()), window, cx),
+            ("left", false) => {
+                let to = (1..pos)
+                    .rev()
+                    .find(|&p| !self.tab_hidden(p - 1))
+                    .unwrap_or(0);
+                self.focus_strip(to, window, cx)
+            }
+            ("right", false) => {
+                let to = (pos + 1..=self.tabs.len()).find(|&p| !self.tab_hidden(p - 1));
+                self.focus_strip(to.unwrap_or(pos), window, cx)
+            }
             ("home", _) => self.focus_strip(0, window, cx),
-            ("end", _) => self.focus_strip(self.tabs.len(), window, cx),
+            ("end", _) => {
+                let to = (1..=self.tabs.len())
+                    .rev()
+                    .find(|&p| !self.tab_hidden(p - 1));
+                self.focus_strip(to.unwrap_or(0), window, cx)
+            }
             // Shift with an arrow moves the tab, like dragging it.
             (dir @ ("left" | "right"), true) => {
                 let Some((ix, id, _)) = tab else {
@@ -210,7 +224,7 @@ impl Workspace {
                 };
                 self.move_tab(id, to, cx);
                 if let Some(now) = self.tabs.iter().position(|t| t.focus.is_focused(window)) {
-                    self.tab_scroll.scroll_to_item(now);
+                    self.tab_scroll.scroll_to_item(self.strip_item(now));
                 }
             }
             // Delete closes, like a middle click; pinned tabs close only from the menu.

@@ -10,6 +10,7 @@ use super::*;
 /// Width of the hosts tab at the start of the strip.
 const HOME_W: f32 = 38.;
 const NEW_TAB_W: f32 = 28.;
+const PIN_W: f32 = 40.;
 
 impl Workspace {
     pub(super) fn push_tab(
@@ -42,6 +43,7 @@ impl Workspace {
             name: None,
             focus: cx.focus_handle(),
             account,
+            group: None,
         }
     }
 
@@ -55,7 +57,8 @@ impl Workspace {
         }
         self.active = ix;
         self.page = Page::Tab;
-        self.tab_scroll.scroll_to_item(ix);
+        self.expand_group_of(ix);
+        self.tab_scroll.scroll_to_item(self.strip_item(ix));
         match &self.tabs[ix].kind {
             TabKind::Terminal(t) => {
                 if let Some(p) = t.panes.get(t.focused).or(t.panes.first()) {
@@ -100,6 +103,7 @@ impl Workspace {
         }
         // Dropping the view drops the shell input sender, which closes the channel.
         self.tabs.remove(ix);
+        self.prune_groups();
         if self.page != Page::Tab {
             // Closed from the tab strip while another page shows: stay there.
             if ix < self.active || self.active >= self.tabs.len() {
@@ -241,155 +245,70 @@ impl Workspace {
         }
     }
 
-    /// The tab strip doubles as the title bar: empty space drags the window.
-    pub(super) fn tab_bar(&self, window_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn tab_text(tab: &Tab, cx: &App) -> String {
+        if let Some(name) = &tab.name {
+            return privacy::redact(name).into_owned();
+        }
+        let text = privacy::redact(&tab.label).into_owned();
+        if let TabKind::Terminal(t) = &tab.kind
+            && let Some(p) = t.panes.get(t.focused).and_then(PaneView::shell)
+            && let Some(title) = p.view.read(cx).title()
+            && !title.is_empty()
+        {
+            return format!("{text} · {}", privacy::redact(&title));
+        }
+        text
+    }
+
+    pub(super) fn tab_icon(kind: &TabKind) -> &'static str {
+        match kind {
+            TabKind::Terminal(_) => "terminal",
+            TabKind::Docker(_) => "container",
+            TabKind::Desktop(_) => "monitor",
+            TabKind::Sftp(_) => "folder",
+            TabKind::Logs(_) => "logs",
+        }
+    }
+
+    pub(super) fn tab_width(&self, window_w: Pixels) -> (f32, bool) {
         // Share the space between the hat and the buttons on the right: tabs are 220 px
         // wide until they don't fit, then narrow down to 110 px and the strip scrolls.
         const RESERVED: f32 = HOME_W + 4. * 24. + 3. + 8. + 3. * 40. + 32.;
+        let new_tab_w = if crate::prefs::get().show_new_tab_button() {
+            NEW_TAB_W
+        } else {
+            0.
+        };
+        let pinned = self.tabs.iter().filter(|t| t.pinned).count();
+        let wide = (0..self.tabs.len())
+            .filter(|&ix| !self.tabs[ix].pinned && !self.tab_hidden(ix))
+            .count();
+        let headers: f32 = self.groups.iter().map(|g| self.header_w(g)).sum();
+        let room = f32::from(window_w) - RESERVED - new_tab_w - pinned as f32 * PIN_W - headers;
+        let squeezed = room / (wide.max(1) as f32) < 110.;
+        let room = if squeezed { room - NEW_TAB_W } else { room };
+        ((room / wide.max(1) as f32).clamp(110., 220.), squeezed)
+    }
+
+    /// The tab strip doubles as the title bar: empty space drags the window.
+    pub(super) fn tab_bar(&self, window_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let prefs = crate::prefs::get();
         let show_new_tab = prefs.show_new_tab_button();
-        let new_tab_w = if show_new_tab { NEW_TAB_W } else { 0. };
-        let room = f32::from(window_w) - RESERVED - new_tab_w;
-        let tab_w = (room / self.tabs.len().max(1) as f32).clamp(110., 220.);
+        let (tab_w, squeezed) = self.tab_width(window_w);
         let left = prefs.window_controls() == WindowControls::Left;
-        // Where a tab starts, for the tab menu opened from the keyboard.
-        let strip_x = if left { CONTROLS_W } else { 0. } + HOME_W;
-        let scroll_x = self.tab_scroll.offset().x;
-        let tabs = self.tabs.iter().enumerate().map(|(ix, tab)| {
-            let active = self.page == Page::Tab && ix == self.active;
-            let mut text = privacy::redact(&tab.label).into_owned();
-            if let Some(name) = &tab.name {
-                text = privacy::redact(name).into_owned();
-            } else if let TabKind::Terminal(t) = &tab.kind
-                && let Some(p) = t.panes.get(t.focused).and_then(PaneView::shell)
-                && let Some(title) = p.view.read(cx).title()
-                && !title.is_empty()
-            {
-                text = format!("{text} · {}", privacy::redact(&title));
+        let (hidden_left, hidden_right) = self.tabs_out_of_view(window_w);
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (ix, tab) in self.tabs.iter().enumerate() {
+            if let Some(g) = self.starts_group(ix).and_then(|g| self.group(g)) {
+                items.push(self.group_header(g, cx).into_any_element());
             }
-            let panes = match &tab.kind {
-                TabKind::Terminal(t) => t.panes.len(),
-                _ => 1,
-            };
-            let tab_icon = match tab.kind {
-                TabKind::Terminal(_) => "terminal",
-                TabKind::Docker(_) => "container",
-                TabKind::Desktop(_) => "monitor",
-                TabKind::Sftp(_) => "folder",
-                TabKind::Logs(_) => "logs",
-            };
-            let id = tab.id;
-            let menu_at = point(px(strip_x + ix as f32 * tab_w) + scroll_x, px(TITLEBAR_H));
-            div()
-                .id(("tab", ix))
-                .group(format!("tab-{ix}"))
-                // Only the selected tab is a Tab stop; the arrow keys move along the strip.
-                .track_focus(&tab.focus.clone().tab_stop(ix == self.active))
-                .focus(|s| s.bg(c(palette().active)))
-                .on_key_down(cx.listener(move |t, ev: &KeyDownEvent, w, cx| {
-                    t.strip_key(ix + 1, menu_at, ev, w, cx)
-                }))
-                .h_full()
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .cursor_pointer()
-                .flex_shrink_0()
-                .w(px(tab_w))
-                .border_r_1()
-                .border_color(c(palette().border_variant))
-                .relative()
-                .when(active, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(2.))
-                            .bg(c(accent())),
-                    )
-                })
-                .bg(bg_fill())
-                .text_color(c(if active {
-                    palette().text
-                } else {
-                    palette().muted
-                }))
-                .hover(|s| s.text_color(c(palette().text)))
-                // Selecting moves focus to the tab's content; no flash of the focus look.
-                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                .on_click(cx.listener(move |t, _, w, cx| t.select_tab(ix, w, cx)))
-                .on_drag(
-                    DraggedTab {
-                        id,
-                        label: tab.label.clone(),
-                    },
-                    |d, _, _, cx| cx.new(|_| d.clone()),
-                )
-                .drag_over::<DraggedTab>(|s, _, _, _| s.bg(c(palette().active)))
-                .on_drop(cx.listener(move |t, d: &DraggedTab, _, cx| t.move_tab(d.id, ix, cx)))
-                // Middle click closes, like browsers; pinned tabs close only from the menu.
-                .when(!tab.pinned, |d| {
-                    d.on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |t, _, w, cx| t.request_close(ix, None, w, cx)),
-                    )
-                })
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |t, ev: &MouseDownEvent, w, cx| {
-                        t.open_tab_menu(id, ev.position, w, cx)
-                    }),
-                )
-                .child(icon(
-                    tab_icon,
-                    13.,
-                    if active {
-                        accent_text()
-                    } else {
-                        palette().muted
-                    },
-                ))
-                .map(|d| match self.rename_field(id) {
-                    Some(field) => d.child(field),
-                    // Fills the tab, so the close button sits at its right edge.
-                    None => d.child(div().flex_1().min_w_0().truncate().child(text)),
-                })
-                // Pane count of a split tab, outside the text so truncation never hides it.
-                .when(panes > 1, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .px(px(4.))
-                            .rounded(px(2.))
-                            .bg(c(palette().active))
-                            .text_xs()
-                            .text_color(c(palette().muted))
-                            .child(panes.to_string()),
-                    )
-                })
-                // A pinned tab closes only from its menu.
-                .when(tab.pinned, |d| d.child(icon("pin", 12., palette().muted)))
-                .when(!tab.pinned, |d| {
-                    d.child(
-                        icon_button(
-                            ("tab-close", ix),
-                            "x",
-                            format!("Close ({})", crate::shortcuts::label("close_tab")),
-                            palette().muted,
-                        )
-                        .size(px(16.))
-                        // Delete on the focused tab does the same.
-                        .tab_stop(false)
-                        .on_click(cx.listener(move |t, _, w, cx| {
-                            cx.stop_propagation();
-                            t.request_close(ix, None, w, cx)
-                        })),
-                    )
-                })
-        });
+            if !self.tab_hidden(ix) {
+                items.push(
+                    self.tab_element(ix, tab, tab_w, left, cx)
+                        .into_any_element(),
+                );
+            }
+        }
         // Room for the window buttons, which `window_controls` draws above everything.
         let room = || div().flex_none().w(px(CONTROLS_W));
         let (lead, trail) = if left {
@@ -451,15 +370,53 @@ impl Workspace {
             // pushes the buttons on the right out of the window.
             .child(
                 div()
-                    .id("tabs")
+                    .relative()
                     .flex()
                     .h_full()
                     .min_w_0()
                     .flex_shrink(1.)
-                    .overflow_x_scroll()
-                    .track_scroll(&self.tab_scroll)
-                    .children(tabs),
+                    .child(
+                        div()
+                            .id("tabs")
+                            .flex()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.tab_scroll)
+                            .children(items),
+                    )
+                    .when(hidden_left, |d| d.child(edge_fade(true)))
+                    .when(hidden_right, |d| d.child(edge_fade(false))),
             )
+            .when(squeezed, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .w(px(NEW_TAB_W))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_l_1()
+                        .border_color(c(palette().border_variant))
+                        .child(
+                            icon_button(
+                                "tab-list",
+                                "chevron-down",
+                                format!("All tabs ({})", self.tabs.len()),
+                                if self.tab_list.is_some() {
+                                    accent_text()
+                                } else {
+                                    palette().muted
+                                },
+                            )
+                            .on_click(cx.listener(
+                                |t, ev: &ClickEvent, w, cx| t.open_tab_list(ev.position(), w, cx),
+                            )),
+                        ),
+                )
+            })
             .children(show_new_tab.then(|| {
                 div()
                     .flex_none()
@@ -490,6 +447,158 @@ impl Workspace {
                     .children(self.titlebar_buttons(cx)),
             )
             .children(trail)
+    }
+
+    fn tab_element(
+        &self,
+        ix: usize,
+        tab: &Tab,
+        tab_w: f32,
+        left: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.page == Page::Tab && ix == self.active;
+        let text = Self::tab_text(tab, cx);
+        let compact = tab.pinned && self.rename_field(tab.id).is_none();
+        let panes = match &tab.kind {
+            TabKind::Terminal(t) => t.panes.len(),
+            _ => 1,
+        };
+        let id = tab.id;
+        let strip_x = if left { CONTROLS_W } else { 0. } + HOME_W;
+        let x = self
+            .tab_scroll
+            .bounds_for_item(self.strip_item(ix))
+            .map_or(px(strip_x + ix as f32 * tab_w), |b| b.left());
+        let menu_at = point(x + self.tab_scroll.offset().x, px(TITLEBAR_H));
+        let group_color = tab
+            .group
+            .and_then(|g| self.group(g))
+            .map(|g| tab_groups::COLORS[g.color]);
+        div()
+            .id(("tab", ix))
+            .group(format!("tab-{ix}"))
+            // Only the selected tab is a Tab stop; the arrow keys move along the strip.
+            .track_focus(&tab.focus.clone().tab_stop(ix == self.active))
+            .focus(|s| s.bg(c(palette().active)))
+            .on_key_down(cx.listener(move |t, ev: &KeyDownEvent, w, cx| {
+                t.strip_key(ix + 1, menu_at, ev, w, cx)
+            }))
+            .h_full()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .flex_shrink_0()
+            .w(px(if compact { PIN_W } else { tab_w }))
+            .when(compact, |d| {
+                d.justify_center()
+                    .tooltip(crate::widgets::tip(text.clone()))
+            })
+            .border_r_1()
+            .border_color(c(palette().border_variant))
+            .relative()
+            .when_some(group_color, |d, color| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.))
+                        .bg(c(color)),
+                )
+            })
+            .when(active, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.))
+                        .bg(c(accent())),
+                )
+            })
+            .bg(bg_fill())
+            .text_color(c(if active {
+                palette().text
+            } else {
+                palette().muted
+            }))
+            .hover(|s| s.text_color(c(palette().text)))
+            // Selecting moves focus to the tab's content; no flash of the focus look.
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+            .on_click(cx.listener(move |t, _, w, cx| t.select_tab(ix, w, cx)))
+            .on_drag(
+                DraggedTab {
+                    id,
+                    label: tab.label.clone(),
+                },
+                |d, _, _, cx| cx.new(|_| d.clone()),
+            )
+            .drag_over::<DraggedTab>(|s, _, _, _| s.bg(c(palette().active)))
+            .on_drop(cx.listener(move |t, d: &DraggedTab, _, cx| t.move_tab(d.id, ix, cx)))
+            // Middle click closes, like browsers; pinned tabs close only from the menu.
+            .when(!tab.pinned, |d| {
+                d.on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |t, _, w, cx| t.request_close(ix, None, w, cx)),
+                )
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |t, ev: &MouseDownEvent, w, cx| {
+                    t.open_tab_menu(id, ev.position, w, cx)
+                }),
+            )
+            .child(icon(
+                Self::tab_icon(&tab.kind),
+                13.,
+                if active {
+                    accent_text()
+                } else {
+                    palette().muted
+                },
+            ))
+            .when(!compact, |d| {
+                d.map(|d| match self.rename_field(id) {
+                    Some(field) => d.child(field),
+                    // Fills the tab, so the close button sits at its right edge.
+                    None => d.child(div().flex_1().min_w_0().truncate().child(text)),
+                })
+                // Pane count of a split tab, outside the text so truncation never hides it.
+                .when(panes > 1, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .px(px(4.))
+                            .rounded(px(2.))
+                            .bg(c(palette().active))
+                            .text_xs()
+                            .text_color(c(palette().muted))
+                            .child(panes.to_string()),
+                    )
+                })
+            })
+            .when(!tab.pinned, |d| {
+                d.child(
+                    icon_button(
+                        ("tab-close", ix),
+                        "x",
+                        format!("Close ({})", crate::shortcuts::label("close_tab")),
+                        palette().muted,
+                    )
+                    .size(px(16.))
+                    // Delete on the focused tab does the same.
+                    .tab_stop(false)
+                    .on_click(cx.listener(move |t, _, w, cx| {
+                        cx.stop_propagation();
+                        t.request_close(ix, None, w, cx)
+                    })),
+                )
+            })
     }
 
     /// The buttons at the right of the tab bar, in groups split by a thin line: the
@@ -694,6 +803,23 @@ impl Workspace {
                 .into_any_element(),
         }
     }
+}
+
+fn edge_fade(left: bool) -> Div {
+    let solid = bg_fill();
+    let clear = gpui::Hsla { a: 0., ..solid };
+    let (from, to) = if left { (solid, clear) } else { (clear, solid) };
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(28.))
+        .map(|d| if left { d.left_0() } else { d.right_0() })
+        .bg(gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(from, 0.),
+            gpui::linear_color_stop(to, 1.),
+        ))
 }
 
 /// Square, full-height window control for the custom title bar.

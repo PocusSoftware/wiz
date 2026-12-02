@@ -60,6 +60,7 @@ impl Workspace {
         self.tab_signals = false;
         self.split_menu = None;
         self.hosts_menu = None;
+        self.tab_list = None;
         if self.page == Page::Tab {
             self.select_tab(self.active, window, cx);
         } else {
@@ -72,6 +73,9 @@ impl Workspace {
     pub(super) fn toggle_pin_tab(&mut self, id: u64, cx: &mut Context<Self>) {
         self.reorder(id, cx, |tab, others| {
             tab.pinned = !tab.pinned;
+            if tab.pinned {
+                tab.group = None;
+            }
             others.iter().take_while(|t| t.pinned).count()
         });
     }
@@ -79,8 +83,12 @@ impl Workspace {
     /// Move a dragged tab to where tab `to` is, without crossing between pinned and
     /// unpinned tabs.
     pub(super) fn move_tab(&mut self, id: u64, to: usize, cx: &mut Context<Self>) {
+        let group = self.tabs.get(to).and_then(|t| t.group);
         self.reorder(id, cx, |tab, others| {
             let pinned = others.iter().take_while(|t| t.pinned).count();
+            if !tab.pinned {
+                tab.group = group;
+            }
             if tab.pinned {
                 to.min(pinned)
             } else {
@@ -91,7 +99,7 @@ impl Workspace {
 
     /// Take tab `id` out, let `place` change it and pick its new index among the others,
     /// and keep the selected tab selected.
-    fn reorder(
+    pub(super) fn reorder(
         &mut self,
         id: u64,
         cx: &mut Context<Self>,
@@ -107,16 +115,20 @@ impl Workspace {
         if let Some(i) = active.and_then(|a| self.tabs.iter().position(|t| t.id == a)) {
             self.active = i;
         }
-        self.tab_scroll.scroll_to_item(self.active);
+        self.prune_groups();
+        self.tab_scroll.scroll_to_item(self.strip_item(self.active));
         cx.notify();
     }
 
     /// Show a name field in place of the tab's title, with the current name selected.
     pub(super) fn start_rename(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
-            return;
+        let current = match self.tabs.iter().find(|t| t.id == id) {
+            Some(tab) => tab.name.clone().unwrap_or_else(|| tab.label.clone()),
+            None => match self.group(id) {
+                Some(g) => g.name.clone(),
+                None => return,
+            },
         };
-        let current = tab.name.clone().unwrap_or_else(|| tab.label.clone());
         let input = cx.new(|cx| {
             let mut i = TextInput::new("Tab name", false, cx);
             i.set_value(&current);
@@ -142,9 +154,11 @@ impl Workspace {
         let Some((id, input, _blur)) = self.renaming.take() else {
             return;
         };
+        let name = input.read(cx).value().trim().to_string();
         if save && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
-            let name = input.read(cx).value().trim();
-            tab.name = (!name.is_empty()).then(|| name.to_string().into());
+            tab.name = (!name.is_empty()).then(|| name.into());
+        } else if save && let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.name = name.into();
         }
         if self.page == Page::Tab {
             self.select_tab(self.active, window, cx);
@@ -190,7 +204,10 @@ impl Workspace {
 
     /// Whether a right-click or split menu is open.
     pub(super) fn menu_open(&self) -> bool {
-        self.tab_menu.is_some() || self.split_menu.is_some() || self.hosts_menu.is_some()
+        self.tab_menu.is_some()
+            || self.split_menu.is_some()
+            || self.hosts_menu.is_some()
+            || self.tab_list.is_some()
     }
 
     /// The right-click menu of the host list at `at`: of the host with `account`, or of the
@@ -231,7 +248,10 @@ impl Workspace {
     }
 
     /// A row of a menu.
-    fn menu_item(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    pub(super) fn menu_item(
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+    ) -> Stateful<Div> {
         keyboard(div().id(id))
             .focus(|s| s.bg(c(palette().hover)))
             .h(px(26.))
@@ -248,7 +268,7 @@ impl Workspace {
 
     /// `items` in a menu `width` wide with its `corner` at `at`, drawn over everything. A
     /// click anywhere else closes it.
-    fn menu_overlay(
+    pub(super) fn menu_overlay(
         &self,
         key: usize,
         at: Point<Pixels>,
@@ -341,8 +361,13 @@ impl Workspace {
         if let Some((at, account)) = &self.hosts_menu {
             return self.hosts_menu_view(*at, account.as_deref(), cx);
         }
+        if let Some(at) = self.tab_list {
+            return Some(self.tab_list_view(at, cx));
+        }
         let (id, at) = self.tab_menu?;
-        let tab = self.tabs.iter().find(|t| t.id == id)?;
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return self.group_menu(id, at, cx);
+        };
         if self.tab_signals {
             return Some(self.signal_menu(id, at, cx));
         }
@@ -368,7 +393,7 @@ impl Workspace {
         }
         if matches!(tab.kind, TabKind::Desktop(_)) {
             items.push(
-                Self::menu_item("tm-stop-desktop", "Stop desktop").on_click(cx.listener(
+                Self::menu_item("tm-stop-desktop", "Stop VNC desktop").on_click(cx.listener(
                     move |t, _, w, cx| {
                         t.tab_menu = None;
                         t.overlay = Some(Overlay::ConfirmStopDesktop(id));
@@ -388,6 +413,7 @@ impl Workspace {
                 })),
             );
         }
+        items.extend(self.group_items(tab, cx));
         // Put this tab's panes into the split of another tab.
         for o in self.tabs.iter().filter(|o| o.id != id) {
             let into = o.id;
@@ -469,7 +495,7 @@ impl Workspace {
             open("hm-docker", "container", "Docker containers", || {
                 Open::Docker
             }),
-            open("hm-desktop", "monitor", "Desktop", || Open::Desktop),
+            open("hm-desktop", "monitor", "VNC desktop", || Open::Desktop),
             div()
                 .my_1()
                 .h(px(1.))

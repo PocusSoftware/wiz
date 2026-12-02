@@ -139,9 +139,11 @@ impl Workspace {
                             cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Docker, w, cx)),
                         ),
                     )
-                    .child(action("d-desktop", "monitor", "Desktop", false).on_click(
-                        cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Desktop, w, cx)),
-                    )),
+                    .child(
+                        action("d-desktop", "monitor", "VNC desktop", false).on_click(
+                            cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Desktop, w, cx)),
+                        ),
+                    ),
             )
             .when(!open.is_empty(), |d| {
                 d.child(heading("Open now"))

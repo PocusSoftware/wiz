@@ -1,7 +1,7 @@
 //! The snapshot of open terminals kept across an update's restart. Its own test binary: it
 //! points `WIZ_CONFIG_DIR` at a temporary folder for the whole process.
 
-use wiz_core::restore::{self, Pane, Snapshot, Tab};
+use wiz_core::restore::{self, Group, Pane, Snapshot, Tab};
 
 #[test]
 fn a_snapshot_is_read_back_once() {
@@ -15,6 +15,7 @@ fn a_snapshot_is_read_back_once() {
             label: "web".into(),
             name: Some("logs".into()),
             pinned: true,
+            group: Some(0),
             panes: vec![Pane {
                 account: "root@web:22".into(),
                 command: None,
@@ -22,6 +23,11 @@ fn a_snapshot_is_read_back_once() {
             }],
         }],
         active: 0,
+        groups: vec![Group {
+            name: "prod".into(),
+            color: 2,
+            collapsed: true,
+        }],
     };
     restore::save(&snapshot).unwrap();
     #[cfg(unix)]
@@ -32,6 +38,15 @@ fn a_snapshot_is_read_back_once() {
     }
     assert_eq!(restore::take(), Some(snapshot));
     assert_eq!(restore::take(), None);
+
+    std::fs::write(
+        &file,
+        r#"{"tabs":[{"label":"web","name":null,"pinned":false,"panes":[]}],"active":0}"#,
+    )
+    .unwrap();
+    let old = restore::take().expect("a snapshot from before tab groups");
+    assert_eq!(old.tabs[0].group, None);
+    assert!(old.groups.is_empty());
 
     std::fs::write(&file, "not json").unwrap();
     assert_eq!(restore::take(), None);

@@ -293,13 +293,19 @@ impl Workspace {
             return;
         }
         let src = self.tabs.remove(from).into_panes();
+        self.prune_groups();
         let Some(to) = at(&self.tabs, into) else {
             return;
         };
         if !matches!(self.tabs[to].kind, TabKind::Terminal(_)) {
             let old = self.tabs.remove(to);
-            let (id, label, pinned, name) =
-                (old.id, old.label.clone(), old.pinned, old.name.clone());
+            let (id, label, pinned, name, group) = (
+                old.id,
+                old.label.clone(),
+                old.pinned,
+                old.name.clone(),
+                old.group,
+            );
             self.tabs.insert(
                 to,
                 Tab {
@@ -310,6 +316,7 @@ impl Workspace {
                     name,
                     focus: cx.focus_handle(),
                     account: None,
+                    group,
                 },
             );
         }

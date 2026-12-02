@@ -139,8 +139,8 @@ impl DesktopView {
             Event::Bell => {}
             Event::Closed(e) => {
                 let why = match e {
-                    Some(e) => format!("The desktop connection ended: {e}"),
-                    None => "The desktop connection ended.".into(),
+                    Some(e) => format!("The VNC connection ended: {e}"),
+                    None => "The VNC connection ended.".into(),
                 };
                 self.end(why, cx);
             }
@@ -360,7 +360,7 @@ impl DesktopView {
     /// End the desktop on the server, closing every program on it.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         let conn = self.conn.clone();
-        self.end("Desktop stopped.".into(), cx);
+        self.end("VNC desktop stopped.".into(), cx);
         cx.spawn(async move |this, cx| {
             let r = runtime::spawn(async move { desktop::stop(&conn).await }).await;
             if let Err(e) = r {
@@ -377,7 +377,7 @@ impl DesktopView {
     fn placeholder(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (text, ended) = match &self.state {
             State::Shown { .. } => return None,
-            State::Waiting | State::Starting => ("Starting the desktop...".into(), false),
+            State::Waiting | State::Starting => ("Starting the VNC desktop...".into(), false),
             State::Ended(why) => (privacy::redact(why).into_owned(), true),
         };
         Some(

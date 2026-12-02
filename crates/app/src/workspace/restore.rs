@@ -11,6 +11,7 @@ impl Workspace {
     pub(super) fn save_for_restart(&self, cx: &App) {
         let known = |a: &str| a.is_empty() || self.cfg.hosts.iter().any(|h| h.account() == a);
         let mut snapshot = Snapshot::default();
+        let mut groups = Vec::new();
         for (i, tab) in self.tabs.iter().enumerate() {
             let TabKind::Terminal(t) = &tab.kind else {
                 continue;
@@ -35,10 +36,24 @@ impl Workspace {
             if i == self.active {
                 snapshot.active = snapshot.tabs.len();
             }
+            let group = tab.group.and_then(|id| {
+                let g = self.group(id)?;
+                let at = groups.iter().position(|&s| s == id).unwrap_or_else(|| {
+                    groups.push(id);
+                    snapshot.groups.push(saved::Group {
+                        name: g.name.to_string(),
+                        color: g.color,
+                        collapsed: g.collapsed,
+                    });
+                    groups.len() - 1
+                });
+                Some(at)
+            });
             snapshot.tabs.push(saved::Tab {
                 label: tab.label.to_string(),
                 name: tab.name.as_ref().map(ToString::to_string),
                 pinned: tab.pinned,
+                group,
                 panes,
             });
         }
@@ -53,6 +68,21 @@ impl Workspace {
             return;
         };
         let mut views = Vec::new();
+        let groups: Vec<u64> = snapshot
+            .groups
+            .into_iter()
+            .map(|g| {
+                let id = self.next_tab;
+                self.next_tab += 1;
+                self.groups.push(TabGroup {
+                    id,
+                    name: g.name.into(),
+                    color: g.color.min(tab_groups::COLORS.len() - 1),
+                    collapsed: g.collapsed,
+                });
+                id
+            })
+            .collect();
         for tab in snapshot.tabs {
             let panes = tab
                 .panes
@@ -71,9 +101,14 @@ impl Workspace {
                 .collect();
             let mut t = self.new_tab(tab.label, TabKind::Terminal(TermTab::new(panes)), None, cx);
             t.pinned = tab.pinned;
+            t.group = tab
+                .group
+                .and_then(|g| groups.get(g).copied())
+                .filter(|_| !t.pinned);
             t.name = tab.name.map(Into::into);
             self.tabs.push(t);
         }
+        self.prune_groups();
         if self.tabs.is_empty() {
             return;
         }
