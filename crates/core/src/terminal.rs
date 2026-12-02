@@ -150,6 +150,13 @@ impl Terminal {
         std::mem::take(&mut *locked(&self.listener.replies))
     }
 
+    pub fn reset_modes(&mut self) {
+        self.advance(b"\x1b[?1049l");
+        let at = self.term.grid().cursor.point;
+        self.advance(RESET_MODES);
+        self.advance(format!("\x1b[{};{}H", at.line.0 + 1, at.column.0 + 1).as_bytes());
+    }
+
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.term.resize(Size {
             cols: cols as usize,
@@ -453,6 +460,15 @@ mod tests {
         assert!(text.starts_with("hello\nred\n"), "{text}");
         // CPR reply: ESC [ row ; col R
         assert_eq!(String::from_utf8_lossy(&reply), "\x1b[2;4R");
+    }
+
+    #[test]
+    fn reset_modes_keeps_the_cursor_below_the_content() {
+        let mut t = Terminal::new(20, 5);
+        t.advance(b"one\r\ntwo\r\n\x1b[?1049hfull screen app");
+        t.reset_modes();
+        t.advance(b"$ ");
+        assert_eq!(t.to_ansi(), "one\r\ntwo\r\n$");
     }
 
     #[test]

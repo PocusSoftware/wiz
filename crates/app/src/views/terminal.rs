@@ -195,7 +195,7 @@ impl TerminalView {
         self.lost = false;
         self.notice = None;
         self.retry_ready = false;
-        self.term.advance(wiz_core::terminal::RESET_MODES);
+        self.term.reset_modes();
         // Start from a clean terminal: the old screen and scrollback belong to the dead
         // shell. Content restored after a restart is what the user came back for.
         if !std::mem::take(&mut self.keep_content) {
