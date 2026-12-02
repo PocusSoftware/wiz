@@ -90,8 +90,6 @@ pub fn window_options() -> WindowOptions {
     }
 }
 
-/// Blur needs "Transparency effects" (Settings, Personalization, Colors): with it off,
-/// Windows draws the blur as a solid color.
 pub fn blur_available() -> bool {
     let out = wiz_core::process::command("reg")
         .args([

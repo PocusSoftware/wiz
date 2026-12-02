@@ -85,7 +85,6 @@ pub fn window_options() -> WindowOptions {
     }
 }
 
-/// Blur is left to the compositor.
 pub fn blur_available() -> bool {
     true
 }

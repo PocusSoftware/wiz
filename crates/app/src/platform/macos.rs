@@ -239,7 +239,6 @@ pub fn window_options() -> WindowOptions {
     }
 }
 
-/// Blur always works here.
 pub fn blur_available() -> bool {
     true
 }
