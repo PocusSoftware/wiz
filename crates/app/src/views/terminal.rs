@@ -14,10 +14,10 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use gpui::{
-    BorderStyle, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, ScrollEvent, SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window,
-    canvas, div, fill, font, outline, point, prelude::*, px, size,
+    BorderStyle, ClipboardItem, Context, EventEmitter, ExternalPaths, FocusHandle, Focusable,
+    FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString, StrikethroughStyle, TextRun,
+    UnderlineStyle, Window, canvas, div, fill, font, outline, point, prelude::*, px, size,
 };
 use tokio::sync::mpsc;
 use wiz_core::secrets::Secret;
@@ -347,6 +347,13 @@ impl TerminalView {
         }
     }
 
+    fn drop_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let text = dropped_text(paths);
+        if !text.is_empty() {
+            self.paste(&text, cx);
+        }
+    }
+
     pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
         let mut out = Vec::new();
         let bracketed = self.term.term.mode().contains(TermMode::BRACKETED_PASTE);
@@ -360,6 +367,15 @@ impl TerminalView {
         }
         self.write(out, cx);
     }
+}
+
+/// The text a file drop types: each path quoted for the shell, separated by spaces.
+fn dropped_text(paths: &[std::path::PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| crate::platform::quote_path(&p.to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Focusable for TerminalView {
@@ -399,6 +415,7 @@ impl Render for TerminalView {
             .id("terminal")
             .track_focus(&self.focus)
             .key_context("Terminal")
+            .on_drop(cx.listener(|this, d: &ExternalPaths, _, cx| this.drop_paths(d.paths(), cx)))
             .on_key_down(
                 cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)),
             )

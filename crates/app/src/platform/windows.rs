@@ -56,6 +56,15 @@ pub fn terminal_paste(m: Modifiers, key: &str) -> bool {
 
 /// Whether a key press with these modifiers types its character into a text field. AltGr
 /// arrives as Ctrl+Alt and types characters (@ { } \ on German layouts).
+/// A dropped file's path as cmd and PowerShell read it: double-quoted when it has a space.
+pub fn quote_path(path: &str) -> String {
+    if path.contains(' ') {
+        format!("\"{path}\"")
+    } else {
+        path.to_string()
+    }
+}
+
 pub fn types_char(m: Modifiers) -> bool {
     !m.platform && (!m.control || m.alt)
 }

@@ -35,6 +35,11 @@ pub fn terminal_paste(m: Modifiers, key: &str) -> bool {
 }
 
 /// AltGr is its own level in xkb and arrives without Ctrl or Alt, so it needs no exception.
+/// A dropped file's path as the shell reads it: single-quoted.
+pub fn quote_path(path: &str) -> String {
+    wiz_core::process::shell_quote(path)
+}
+
 pub fn types_char(m: Modifiers) -> bool {
     !m.platform && !m.control
 }

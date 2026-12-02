@@ -136,6 +136,11 @@ pub fn terminal_paste(_: Modifiers, _: &str) -> bool {
     false
 }
 
+/// A dropped file's path as the shell reads it: single-quoted.
+pub fn quote_path(path: &str) -> String {
+    wiz_core::process::shell_quote(path)
+}
+
 /// Whether a key press with these modifiers types its character into a text field (no Cmd
 /// or Ctrl shortcut).
 pub fn types_char(m: Modifiers) -> bool {

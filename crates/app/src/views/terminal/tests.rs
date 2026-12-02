@@ -110,3 +110,15 @@ fn startup_command_waits_for_the_prompt(cx: &mut gpui::TestAppContext) {
     assert_eq!(typed, b"cd /srv\r");
     drop(view);
 }
+
+#[test]
+fn dropped_paths_are_quoted_and_joined() {
+    let paths = [
+        std::path::PathBuf::from("/tmp/a b.txt"),
+        std::path::PathBuf::from("/tmp/c.txt"),
+    ];
+    let text = super::dropped_text(&paths);
+    assert!(text.contains("a b.txt") && text.contains("c.txt"));
+    assert!(text.contains(' '));
+    assert!(super::dropped_text(&[]).is_empty());
+}
