@@ -90,6 +90,20 @@ pub fn window_options() -> WindowOptions {
     }
 }
 
+/// Blur needs "Transparency effects" (Settings, Personalization, Colors): with it off,
+/// Windows draws the blur as a solid color.
+pub fn blur_available() -> bool {
+    let out = wiz_core::process::command("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "/v",
+            "EnableTransparency",
+        ])
+        .output();
+    out.is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains("0x0"))
+}
+
 /// Windows draws its own resize borders.
 pub fn resize_handles(_: &Window) -> Vec<AnyElement> {
     Vec::new()

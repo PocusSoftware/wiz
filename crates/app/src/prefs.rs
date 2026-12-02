@@ -13,7 +13,7 @@ fn apply(s: &Settings) {
     privacy::configure(s);
     theme::set_look(s.appearance(), s.contrast());
     theme::set_oled(s.oled_black());
-    theme::set_blur(s.blur_shown());
+    theme::set_blur(s.blur_shown() && crate::platform::blur_available());
     theme::set_blur_amount(s.blur_amount());
     theme::set_blur_tint(theme::parse_hex(&s.blur_tint()));
     theme::set_blur_tint_amount(s.blur_tint_amount());
