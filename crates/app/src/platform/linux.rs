@@ -85,6 +85,10 @@ pub fn window_options() -> WindowOptions {
     }
 }
 
+pub fn blur_available() -> bool {
+    true
+}
+
 /// Width of the invisible borders that resize a client-decorated window.
 const EDGE: f32 = 5.;
 

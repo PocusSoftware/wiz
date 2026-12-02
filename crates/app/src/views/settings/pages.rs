@@ -82,14 +82,22 @@ impl SettingsView {
                 |s, v| s.oled_black = Some(v),
                 cx,
             ))
-            .child(self.toggle(
-                "a-blur",
-                "Blurred background",
-                "A see-through window with the desktop blurred behind it.",
-                s.blur(),
-                |s, v| s.blur = Some(v),
-                cx,
-            ))
+            .child(if crate::platform::blur_available() {
+                self.toggle(
+                    "a-blur",
+                    "Blurred background",
+                    "A see-through window with the desktop blurred behind it.",
+                    s.blur(),
+                    |s, v| s.blur = Some(v),
+                    cx,
+                )
+            } else {
+                Self::row(
+                    "Blurred background",
+                    "Needs Transparency effects in Windows Settings, Personalization, Colors.                      Turn it on and reopen Settings.",
+                    div(),
+                )
+            })
             .child(
                 Self::row(
                     "Blur strength",

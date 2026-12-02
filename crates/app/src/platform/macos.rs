@@ -239,6 +239,10 @@ pub fn window_options() -> WindowOptions {
     }
 }
 
+pub fn blur_available() -> bool {
+    true
+}
+
 /// macOS resizes the window from its own borders.
 pub fn resize_handles(_: &Window) -> Vec<AnyElement> {
     Vec::new()
