@@ -97,6 +97,7 @@ pub struct Settings {
     pub show_new_tab_button: Option<bool>,
     pub show_quick_connect_button: Option<bool>,
     pub show_privacy_button: Option<bool>,
+    pub hide_chrome: Option<bool>,
     // Privacy
     pub hide_sensitive: Option<bool>,
     pub mask_hosts: Option<bool>,
@@ -198,6 +199,7 @@ getters! {
     show_new_tab_button: bool = true;
     show_quick_connect_button: bool = true;
     show_privacy_button: bool = true;
+    hide_chrome: bool = false;
     hide_sensitive: bool = false;
     mask_hosts: bool = true;
     mask_users: bool = true;

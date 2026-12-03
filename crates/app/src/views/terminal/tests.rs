@@ -122,3 +122,17 @@ fn dropped_paths_are_quoted_and_joined() {
     assert!(text.contains(' '));
     assert!(super::dropped_text(&[]).is_empty());
 }
+
+#[gpui::test]
+fn right_click_opens_the_menu_and_escape_closes_it(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| super::TerminalView::restored("hello", None, cx));
+    cx.run_until_parked();
+    cx.simulate_mouse_down(
+        gpui::point(px(40.), px(40.)),
+        gpui::MouseButton::Right,
+        Modifiers::default(),
+    );
+    assert!(view.read_with(cx, |v, _| v.menu.is_some()));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.menu.is_none()));
+}

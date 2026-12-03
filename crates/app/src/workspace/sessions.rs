@@ -125,8 +125,7 @@ impl Workspace {
             && let TabKind::Terminal(t) = &mut self.tabs[ix].kind
             && t.panes.len() < split::max_panes()
         {
-            t.panes.push(PaneView::Shell(pane));
-            t.focused = t.panes.len() - 1;
+            t.add(PaneView::Shell(pane));
             self.select_tab(ix, window, cx);
             return;
         }
@@ -210,8 +209,7 @@ impl Workspace {
         {
             let pane = self.new_tab(label, kind, account, cx);
             if let TabKind::Terminal(t) = &mut self.tabs[ix].kind {
-                t.panes.push(PaneView::View(Box::new(pane)));
-                t.focused = t.panes.len() - 1;
+                t.add(PaneView::View(Box::new(pane)));
             }
             self.select_tab(ix, window, cx);
             return;

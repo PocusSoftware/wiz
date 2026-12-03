@@ -74,7 +74,10 @@ pub struct TerminalView {
     selecting: bool,
     mouse_held: Option<MouseButton>,
     mouse_cell: Option<(usize, usize)>,
+    menu: Option<Point<Pixels>>,
 }
+
+gpui::actions!(terminal, [Copy, Paste, SelectAll, Find]);
 
 pub enum TerminalEvent {
     TitleChanged,
@@ -113,6 +116,7 @@ impl TerminalView {
             selecting: false,
             mouse_held: None,
             mouse_cell: None,
+            menu: None,
             lost: false,
             notice: None,
             retry_ready: false,
@@ -415,6 +419,12 @@ impl Render for TerminalView {
             .id("terminal")
             .track_focus(&self.focus)
             .key_context("Terminal")
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                this.copy_selection(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste_clipboard(cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
+            .on_action(cx.listener(|this, _: &Find, w, cx| this.open_search(w, cx)))
             .on_drop(cx.listener(|this, d: &ExternalPaths, _, cx| this.drop_paths(d.paths(), cx)))
             .on_key_down(
                 cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)),
@@ -452,13 +462,9 @@ impl Render for TerminalView {
                     if this.mouse_press(ev, cx) {
                         return;
                     }
-                    // Right click copies a selection, otherwise pastes.
-                    if this.copy_selection(cx) {
-                        this.term.term.selection = None;
-                        cx.notify();
-                    } else {
-                        this.paste_clipboard(cx);
-                    }
+                    this.menu = Some(ev.position);
+                    cx.stop_propagation();
+                    cx.notify();
                 }),
             )
             .on_mouse_down(
@@ -532,6 +538,7 @@ impl Render for TerminalView {
             .bg(bg_fill())
             .child(div().flex_1().px(px(6.)).py(px(2.)).child(grid))
             .children(search_bar)
+            .children(self.context_menu(cx))
             .when_some(notice, |d, text| {
                 d.child(
                     div()

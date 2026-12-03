@@ -124,10 +124,11 @@ pub fn menu_panel(width: f32) -> Div {
         .p_1()
         .flex()
         .flex_col()
-        .rounded(px(3.))
+        .rounded(px(8.))
         .bg(c(palette().elevated))
         .border_1()
         .border_color(c(palette().border))
+        .shadow_lg()
         .text_color(c(palette().text))
 }
 
@@ -138,18 +139,38 @@ pub fn menu_row(
     text: impl Into<SharedString>,
     note: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    tinted_menu_row(id, icon_name, text, note, palette().text)
+}
+
+pub fn menu_danger_row(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    text: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+) -> Stateful<Div> {
+    tinted_menu_row(id, icon_name, text, note, danger())
+}
+
+fn tinted_menu_row(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    text: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+    color: u32,
+) -> Stateful<Div> {
     keyboard(div().id(id))
-        .focus(|s| s.bg(c(palette().hover)))
-        .h(px(28.))
+        .focus(|s| s.bg(c(palette().active)))
+        .h(px(26.))
         .px_2()
         .flex()
         .items_center()
         .gap_2()
-        .rounded(px(2.))
+        .rounded(px(4.))
         .cursor_pointer()
-        .hover(|s| s.bg(c(palette().hover)))
+        .hover(|s| s.bg(c(palette().active)))
         .whitespace_nowrap()
-        .child(icon(icon_name, 14., palette().muted))
+        .text_color(c(color))
+        .child(icon(icon_name, 14., color))
         .child(div().flex_1().min_w_0().truncate().child(text.into()))
         .child(
             div()

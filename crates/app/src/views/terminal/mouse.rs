@@ -1,9 +1,13 @@
 //! Mouse: selecting text, and reporting clicks, drags and the wheel to programs that turn
 //! it on (btop, vim).
 
+use gpui::{Action, AnyElement, anchored, deferred};
 use wiz_core::terminal::{MouseAction, MouseButton as Report};
 
 use super::*;
+use crate::widgets::anim::fade_in;
+use crate::widgets::{menu_panel, menu_row};
+use crate::workspace::{SplitDown, SplitLeft, SplitRight, SplitUp};
 
 /// How often a drag past the top or bottom edge scrolls.
 const AUTOSCROLL_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
@@ -140,5 +144,103 @@ impl TerminalView {
             self.send_mouse(Some(b), MouseAction::Press, cell, cx);
         }
         true
+    }
+}
+
+impl TerminalView {
+    pub(super) fn context_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.menu?;
+        let has_selection = self
+            .term
+            .term
+            .selection_to_string()
+            .is_some_and(|s| !s.is_empty());
+        let item = |id: &'static str,
+                    icon_name: &str,
+                    text: &'static str,
+                    note: String,
+                    action: Box<dyn Action>| {
+            menu_row(id, icon_name, text, note)
+                .on_click(cx.listener(move |t, _, w, cx| {
+                    t.menu = None;
+                    w.focus(&t.focus, cx);
+                    w.dispatch_action(action.boxed_clone(), cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let key = |k: &str| crate::platform::terminal_shortcut(false, k);
+        let mut items = Vec::new();
+        if has_selection {
+            items.push(item("term-copy", "copy", "Copy", key("C"), Box::new(Copy)));
+        }
+        items.extend([
+            item(
+                "term-paste",
+                "clipboard",
+                "Paste",
+                key("V"),
+                Box::new(Paste),
+            ),
+            item(
+                "term-all",
+                "square-dashed-text",
+                "Select all",
+                key("A"),
+                Box::new(SelectAll),
+            ),
+            item("term-find", "search", "Find", key("F"), Box::new(Find)),
+            div()
+                .my_1()
+                .h(px(1.))
+                .bg(c(palette().border_variant))
+                .into_any_element(),
+            item(
+                "term-split-right",
+                "panel-right",
+                "Split right",
+                String::new(),
+                Box::new(SplitRight),
+            ),
+            item(
+                "term-split-left",
+                "panel-left",
+                "Split left",
+                String::new(),
+                Box::new(SplitLeft),
+            ),
+            item(
+                "term-split-down",
+                "panel-bottom",
+                "Split down",
+                String::new(),
+                Box::new(SplitDown),
+            ),
+            item(
+                "term-split-up",
+                "panel-top",
+                "Split up",
+                String::new(),
+                Box::new(SplitUp),
+            ),
+        ]);
+        let menu = menu_panel(180.)
+            .id("terminal-context")
+            .occlude()
+            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                t.menu = None;
+                cx.notify();
+            }))
+            .children(items);
+        Some(
+            deferred(
+                anchored()
+                    .position(at)
+                    .snap_to_window_with_margin(px(4.))
+                    .child(fade_in(menu, "terminal-context")),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 }

@@ -20,8 +20,11 @@ mod workspace;
 use gpui::{App, Bounds, Menu, MenuItem, WindowBounds, WindowOptions, prelude::*, px, size};
 use wiz_core::{privacy, rsync};
 
+use views::terminal;
 use workspace::{
-    CloseTab, NewHost, OpenSettings, QuickConnect, Quit, Snippets, SplitPane, Workspace,
+    CloseTab, Minimize, NewHost, NextPane, NextTab, OpenSettings, PrevPane, PrevTab, QuickConnect,
+    Quit, ResetZoom, ShowHelp, Snippets, SplitDown, SplitLeft, SplitMenu, SplitPane, SplitRight,
+    SplitUp, ToggleFullScreen, Workspace, ZoomIn, ZoomOut, ZoomWindow,
 };
 
 /// "0.1.0 (abc1234)": the workspace version plus the commit it was built from, when known.
@@ -92,20 +95,75 @@ fn main() {
             }
         });
         shortcuts::apply(cx);
-        cx.set_menus(vec![Menu {
-            name: "Wiz".into(),
-            items: vec![
-                MenuItem::action("Settings...", OpenSettings),
-                MenuItem::action("New Host", NewHost),
-                MenuItem::action("Quick Connect...", QuickConnect),
-                MenuItem::action("Snippets...", Snippets),
-                MenuItem::action("Split Terminal", SplitPane),
-                MenuItem::action("Close Tab", CloseTab),
-                MenuItem::separator(),
-                MenuItem::action("Quit", Quit),
-            ],
-            disabled: false,
-        }]);
+        cx.set_menus(vec![
+            Menu {
+                name: "Wiz".into(),
+                items: vec![
+                    MenuItem::action("Settings...", OpenSettings),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Wiz", Quit),
+                ],
+                disabled: false,
+            },
+            Menu {
+                name: "File".into(),
+                items: vec![
+                    MenuItem::action("New Host", NewHost),
+                    MenuItem::action("Quick Connect...", QuickConnect),
+                    MenuItem::action("Snippets...", Snippets),
+                    MenuItem::separator(),
+                    MenuItem::action("Close Tab", CloseTab),
+                ],
+                disabled: false,
+            },
+            Menu {
+                name: "Edit".into(),
+                items: vec![
+                    MenuItem::action("Copy", terminal::Copy),
+                    MenuItem::action("Paste", terminal::Paste),
+                    MenuItem::action("Select All", terminal::SelectAll),
+                    MenuItem::separator(),
+                    MenuItem::action("Find...", terminal::Find),
+                ],
+                disabled: false,
+            },
+            Menu {
+                name: "View".into(),
+                items: vec![
+                    MenuItem::action("Split Terminal", SplitPane),
+                    MenuItem::action("Split Right", SplitRight),
+                    MenuItem::action("Split Left", SplitLeft),
+                    MenuItem::action("Split Down", SplitDown),
+                    MenuItem::action("Split Up", SplitUp),
+                    MenuItem::action("Split With Another Server...", SplitMenu),
+                    MenuItem::separator(),
+                    MenuItem::action("Zoom In", ZoomIn),
+                    MenuItem::action("Zoom Out", ZoomOut),
+                    MenuItem::action("Actual Size", ResetZoom),
+                    MenuItem::separator(),
+                    MenuItem::action("Enter Full Screen", ToggleFullScreen),
+                ],
+                disabled: false,
+            },
+            Menu {
+                name: "Window".into(),
+                items: vec![
+                    MenuItem::action("Minimize", Minimize),
+                    MenuItem::action("Zoom", ZoomWindow),
+                    MenuItem::separator(),
+                    MenuItem::action("Next Tab", NextTab),
+                    MenuItem::action("Previous Tab", PrevTab),
+                    MenuItem::action("Next Pane", NextPane),
+                    MenuItem::action("Previous Pane", PrevPane),
+                ],
+                disabled: false,
+            },
+            Menu {
+                name: "Help".into(),
+                items: vec![MenuItem::action("Keyboard Shortcuts", ShowHelp)],
+                disabled: false,
+            },
+        ]);
         update::start(cx);
         let mut shells: Vec<_> = launch.into_iter().map(|l| l.cwd).collect();
         while let Ok(urls) = folders_rx.try_recv() {

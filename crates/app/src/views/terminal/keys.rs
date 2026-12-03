@@ -105,6 +105,13 @@ impl TerminalView {
     ) {
         let k = &ev.keystroke;
         let m = &k.modifiers;
+        if self.menu.take().is_some() {
+            cx.notify();
+            if k.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
         if let Some(variant) = crate::platform::terminal_chord(*m) {
             match (k.key.as_str(), variant) {
                 ("c", false) => {
@@ -112,14 +119,8 @@ impl TerminalView {
                     cx.stop_propagation();
                 }
                 ("a", false) => {
-                    let grid = self.term.term.grid();
-                    let top = GridPoint::new(grid.topmost_line(), Column(0));
-                    let bottom = GridPoint::new(grid.bottommost_line(), grid.last_column());
-                    let mut sel = Selection::new(SelectionType::Simple, top, Side::Left);
-                    sel.update(bottom, Side::Right);
-                    self.term.term.selection = Some(sel);
+                    self.select_all(cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
                 ("v", false) => {
                     self.paste_clipboard(cx);
@@ -164,6 +165,16 @@ impl TerminalView {
         self.term.term.selection = None;
         self.write(bytes, cx);
         cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        let grid = self.term.term.grid();
+        let top = GridPoint::new(grid.topmost_line(), Column(0));
+        let bottom = GridPoint::new(grid.bottommost_line(), grid.last_column());
+        let mut sel = Selection::new(SelectionType::Simple, top, Side::Left);
+        sel.update(bottom, Side::Right);
+        self.term.term.selection = Some(sel);
         cx.notify();
     }
 }

@@ -88,6 +88,8 @@ impl TermTab {
             cols: vec![Spring::new(1.0)],
             rows: vec![vec![Spring::new(1.0)]],
             ticked: None,
+            manual: None,
+            pending: None,
         }
     }
 }

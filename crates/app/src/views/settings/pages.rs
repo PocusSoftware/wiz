@@ -589,6 +589,16 @@ impl SettingsView {
                 cx,
             ))
             .child(self.toggle(
+                "x-hide-chrome",
+                "Terminal only",
+                "Hides the tab bar, window buttons and pane titles while a tab is open, so \
+                 the terminal fills the window. Home and settings keep the bar, and \
+                 shortcuts keep working.",
+                s.hide_chrome(),
+                |s, v| s.hide_chrome = Some(v),
+                cx,
+            ))
+            .child(self.toggle(
                 "x-stats",
                 "Server stats",
                 "A bar under the terminal in front with its server's CPU, memory, disk, \

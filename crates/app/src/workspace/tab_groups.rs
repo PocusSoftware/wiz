@@ -2,6 +2,7 @@ use gpui::{Anchor, MouseButton, MouseDownEvent, Point};
 
 use super::tab_menu::DraggedTab;
 use super::*;
+use crate::widgets::menu_row;
 
 pub(super) const COLORS: [u32; 6] = [0x5b8def, 0x3fb67b, 0xe2b340, 0xe5604f, 0x9b7be8, 0x3cb8c4];
 const COLOR_NAMES: [&str; 6] = ["blue", "green", "yellow", "red", "purple", "cyan"];
@@ -250,26 +251,32 @@ impl Workspace {
                     }))
             }));
         let items = [
-            Self::menu_item("tg-rename", "Rename group")
+            menu_row("tg-rename", "pencil", "Rename group", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
                     t.tab_menu = None;
                     t.start_rename(id, w, cx);
                 }))
                 .into_any_element(),
-            Self::menu_item(
+            menu_row(
                 "tg-fold",
+                if g.collapsed {
+                    "unfold-vertical"
+                } else {
+                    "fold-vertical"
+                },
                 if g.collapsed {
                     "Expand group"
                 } else {
                     "Collapse group"
                 },
+                "",
             )
             .on_click(cx.listener(move |t, _, w, cx| {
                 t.toggle_group(id, cx);
                 t.close_tab_menu(w, cx);
             }))
             .into_any_element(),
-            Self::menu_item("tg-ungroup", "Ungroup")
+            menu_row("tg-ungroup", "ungroup", "Ungroup", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
                     t.ungroup(id, cx);
                     t.close_tab_menu(w, cx);
@@ -286,7 +293,7 @@ impl Workspace {
         }
         let id = tab.id;
         let mut items = vec![
-            Self::menu_item("tm-group-new", "Add to new group").on_click(cx.listener(
+            menu_row("tm-group-new", "group", "Add to new group", "").on_click(cx.listener(
                 move |t, _, w, cx| {
                     t.tab_menu = None;
                     t.new_group(id, w, cx);
@@ -296,9 +303,11 @@ impl Workspace {
         for g in self.groups.iter().filter(|g| tab.group != Some(g.id)) {
             let gid = g.id;
             items.push(
-                Self::menu_item(
+                menu_row(
                     ("tm-group", gid as usize),
+                    "plus",
                     format!("Add to {}", Self::group_label(g)),
+                    "",
                 )
                 .on_click(cx.listener(move |t, _, w, cx| {
                     t.set_tab_group(id, Some(gid), cx);
@@ -308,15 +317,15 @@ impl Workspace {
         }
         if let Some(gid) = tab.group {
             items.push(
-                Self::menu_item("tm-group-remove", "Remove from group").on_click(cx.listener(
-                    move |t, _, w, cx| {
+                menu_row("tm-group-remove", "minus", "Remove from group", "").on_click(
+                    cx.listener(move |t, _, w, cx| {
                         t.set_tab_group(id, None, cx);
                         t.close_tab_menu(w, cx);
-                    },
-                )),
+                    }),
+                ),
             );
             items.push(
-                Self::menu_item("tm-group-rename", "Rename group").on_click(cx.listener(
+                menu_row("tm-group-rename", "pencil", "Rename group", "").on_click(cx.listener(
                     move |t, _, w, cx| {
                         t.tab_menu = None;
                         t.start_rename(gid, w, cx);
@@ -324,15 +333,15 @@ impl Workspace {
                 )),
             );
             items.push(
-                Self::menu_item("tm-group-fold", "Collapse group").on_click(cx.listener(
-                    move |t, _, w, cx| {
+                menu_row("tm-group-fold", "fold-vertical", "Collapse group", "").on_click(
+                    cx.listener(move |t, _, w, cx| {
                         t.toggle_group(gid, cx);
                         t.close_tab_menu(w, cx);
-                    },
-                )),
+                    }),
+                ),
             );
             items.push(
-                Self::menu_item("tm-group-ungroup", "Ungroup").on_click(cx.listener(
+                menu_row("tm-group-ungroup", "ungroup", "Ungroup", "").on_click(cx.listener(
                     move |t, _, w, cx| {
                         t.ungroup(gid, cx);
                         t.close_tab_menu(w, cx);

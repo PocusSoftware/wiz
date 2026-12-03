@@ -78,6 +78,10 @@ actions!(
         NewHost,
         OpenSettings,
         SplitPane,
+        SplitRight,
+        SplitLeft,
+        SplitDown,
+        SplitUp,
         SplitMenu,
         TabMenu,
         QuickConnect,
@@ -88,7 +92,10 @@ actions!(
         ZoomIn,
         ZoomOut,
         ResetZoom,
-        ShowHelp
+        ShowHelp,
+        Minimize,
+        ZoomWindow,
+        ToggleFullScreen
     ]
 );
 
@@ -178,6 +185,8 @@ struct TermTab {
     /// Height of each pane in its column as a share of the column, summing to 1.
     rows: Vec<Vec<Spring>>,
     ticked: Option<Instant>,
+    manual: Option<Vec<Vec<usize>>>,
+    pending: Option<(usize, split::Dir)>,
 }
 
 /// A split divider being dragged, and where the mouse was last (x for a column divider,
@@ -752,6 +761,7 @@ impl Render for Workspace {
         }
         let overlays = self.overlays(cx);
         let tab_menu = self.tab_menu(cx);
+        let bare = self.chromeless();
 
         div()
             .id("root")
@@ -759,6 +769,16 @@ impl Render for Workspace {
             .key_context("Workspace")
             .on_key_down(cx.listener(Self::on_root_key))
             .on_action(cx.listener(|t, _: &SplitPane, w, cx| t.split(w, cx)))
+            .on_action(
+                cx.listener(|t, _: &SplitRight, w, cx| t.split_toward(split::Dir::Right, w, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &SplitLeft, w, cx| t.split_toward(split::Dir::Left, w, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &SplitDown, w, cx| t.split_toward(split::Dir::Down, w, cx)),
+            )
+            .on_action(cx.listener(|t, _: &SplitUp, w, cx| t.split_toward(split::Dir::Up, w, cx)))
             .on_action(cx.listener(|t, _: &ShowHelp, w, cx| t.toggle_help(w, cx)))
             .on_action(cx.listener(|t, _: &SplitMenu, w, cx| t.open_split_menu(None, w, cx)))
             .on_action(cx.listener(|t, _: &TabMenu, w, cx| t.open_active_tab_menu(w, cx)))
@@ -790,6 +810,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|t, _: &ZoomIn, _, cx| t.zoom(Some(1.), cx)))
             .on_action(cx.listener(|t, _: &ZoomOut, _, cx| t.zoom(Some(-1.), cx)))
             .on_action(cx.listener(|t, _: &ResetZoom, _, cx| t.zoom(None, cx)))
+            .on_action(cx.listener(|_, _: &Minimize, w, _| w.minimize_window()))
+            .on_action(cx.listener(|_, _: &ZoomWindow, w, _| w.zoom_window()))
+            .on_action(cx.listener(|_, _: &ToggleFullScreen, w, _| w.toggle_fullscreen()))
             .size_full()
             .flex()
             .font_family(ui())
@@ -803,7 +826,9 @@ impl Render for Workspace {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(self.tab_bar(window.viewport_size().width, cx))
+                    .when(!bare, |d| {
+                        d.child(self.tab_bar(window.viewport_size().width, cx))
+                    })
                     .child({
                         let cell = self.content_bounds.clone();
                         div()
@@ -831,7 +856,7 @@ impl Render for Workspace {
                     .children(self.status_line(cx)),
             )
             .children(overlays)
-            .child(Self::window_controls())
+            .when(!bare, |d| d.child(Self::window_controls()))
             // Menus open next to the window buttons, so they go above them.
             .children(tab_menu)
             .children(crate::platform::resize_handles(window))

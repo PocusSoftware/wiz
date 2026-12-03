@@ -4,7 +4,7 @@ use gpui::{AnyElement, ClipboardItem, Pixels, Point, anchored, deferred};
 
 use super::*;
 use crate::widgets::input::InputEvent;
-use crate::widgets::{checkbox, menu_panel, menu_row};
+use crate::widgets::{checkbox, menu_danger_row, menu_panel, menu_row};
 
 const MENU_W: f32 = 210.;
 
@@ -112,15 +112,13 @@ impl SftpView {
             }
             items.push(separator());
             items.push(
-                item(
-                    "ctx-delete",
-                    "trash",
-                    "Delete",
-                    "Delete".into(),
-                    Self::ask_delete,
-                )
-                .text_color(c(danger()))
-                .into_any_element(),
+                menu_danger_row("ctx-delete", "trash", "Delete", "Delete")
+                    .on_click(cx.listener(move |t, _, w, cx| {
+                        t.menu = None;
+                        Self::ask_delete(t, side, w, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
             );
         } else {
             items.push(

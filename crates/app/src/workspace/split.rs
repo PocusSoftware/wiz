@@ -28,6 +28,27 @@ impl TermTab {
         self.ticked = moving.then_some(now);
         moving
     }
+
+    pub(super) fn add(&mut self, pane: PaneView) {
+        let new = self.panes.len();
+        self.panes.push(pane);
+        self.focused = new;
+        let pending = self.pending.take();
+        let base = match (self.manual.take(), pending) {
+            (Some(m), _) => m,
+            (None, Some(_)) => self.layout.clone(),
+            (None, None) => return,
+        };
+        let base = if holds(&base, new) {
+            base
+        } else {
+            grid_layout(new)
+        };
+        self.manual = Some(match pending {
+            Some((anchor, dir)) => place(base, anchor, dir, new),
+            None => place(base, new, Dir::Right, new),
+        });
+    }
 }
 
 fn even(old: &[Spring], n: usize) -> Vec<Spring> {
@@ -37,6 +58,60 @@ fn even(old: &[Spring], n: usize) -> Vec<Spring> {
             ..old.get(i).copied().unwrap_or(Spring::new(0.))
         })
         .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Dir {
+    Right,
+    Left,
+    Down,
+    Up,
+}
+
+pub(super) fn place(
+    mut cols: Vec<Vec<usize>>,
+    anchor: usize,
+    dir: Dir,
+    new: usize,
+) -> Vec<Vec<usize>> {
+    let found = cols
+        .iter()
+        .enumerate()
+        .find_map(|(ci, col)| col.iter().position(|&i| i == anchor).map(|ri| (ci, ri)));
+    let Some((ci, ri)) = found else {
+        cols.push(vec![new]);
+        return cols;
+    };
+    match dir {
+        Dir::Right => cols.insert(ci + 1, vec![new]),
+        Dir::Left => cols.insert(ci, vec![new]),
+        Dir::Down => cols[ci].insert(ri + 1, new),
+        Dir::Up => cols[ci].insert(ri, new),
+    }
+    cols
+}
+
+pub(super) fn without(cols: Vec<Vec<usize>>, gone: usize) -> Vec<Vec<usize>> {
+    cols.into_iter()
+        .map(|col| {
+            col.into_iter()
+                .filter(|&i| i != gone)
+                .map(|i| if i > gone { i - 1 } else { i })
+                .collect::<Vec<_>>()
+        })
+        .filter(|col| !col.is_empty())
+        .collect()
+}
+
+fn holds(cols: &[Vec<usize>], n: usize) -> bool {
+    let mut all = cols.concat();
+    all.sort_unstable();
+    all.into_iter().eq(0..n)
+}
+
+fn fits(cols: &[Vec<usize>], w: f32, h: f32) -> bool {
+    w / cols.len().max(1) as f32 >= MIN_PANE_W
+        && cols.iter().all(|c| h / c.len().max(1) as f32 >= MIN_PANE_H)
 }
 
 /// A split pane being dragged by its header onto another pane of the same tab.
@@ -110,7 +185,14 @@ impl Workspace {
         for tab in &mut self.tabs {
             if let TabKind::Terminal(t) = &mut tab.kind {
                 let n = t.panes.len();
-                t.set_layout(layout(n, w, h).unwrap_or_else(|| grid_layout(n)));
+                if t.manual.as_ref().is_some_and(|m| !holds(m, n)) {
+                    t.manual = None;
+                }
+                let next = match &t.manual {
+                    Some(m) => m.clone(),
+                    None => layout(n, w, h).unwrap_or_else(|| grid_layout(n)),
+                };
+                t.set_layout(next);
             }
         }
     }
@@ -154,10 +236,26 @@ impl Workspace {
             return false;
         };
         let n = tab.pane_count() + extra;
-        let area = self.area(window);
+        let (w, h) = self.area(window);
+        let pending = match &tab.kind {
+            TabKind::Terminal(t) if extra == 1 => t.pending.map(|p| (t, p)),
+            _ => None,
+        };
+        let fits_area = match pending {
+            Some((t, (anchor, dir))) => {
+                let base = t.manual.clone().unwrap_or_else(|| t.layout.clone());
+                let base = if holds(&base, n - 1) {
+                    base
+                } else {
+                    grid_layout(n - 1)
+                };
+                fits(&place(base, anchor, dir, n - 1), w, h)
+            }
+            None => layout(n, w, h).is_some(),
+        };
         if n > max_panes() {
             self.set_status(format!("A tab holds at most {} panes.", max_panes()), true);
-        } else if layout(n, area.0, area.1).is_none() {
+        } else if !fits_area {
             self.set_status(
                 "The window is too small for another pane. Make it bigger or close a pane.",
                 true,
@@ -165,8 +263,26 @@ impl Workspace {
         } else {
             return true;
         }
+        if let Some(TabKind::Terminal(t)) = self.tabs.get_mut(ix).map(|t| &mut t.kind) {
+            t.pending = None;
+        }
         cx.notify();
         false
+    }
+
+    pub(super) fn split_toward(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Tab {
+            return;
+        }
+        let Some(Tab {
+            kind: TabKind::Terminal(t),
+            ..
+        }) = self.tabs.get_mut(self.active)
+        else {
+            return;
+        };
+        t.pending = Some((Self::focused_pane(t, window, cx), dir));
+        self.split(window, cx);
     }
 
     /// Open another shell on the same server as the focused pane, beside it.
@@ -321,8 +437,12 @@ impl Workspace {
             );
         }
         if let TabKind::Terminal(t) = &mut self.tabs[to].kind {
-            t.focused = t.panes.len();
-            t.panes.extend(src);
+            let first = t.panes.len();
+            t.pending = None;
+            for p in src {
+                t.add(p);
+            }
+            t.focused = first;
         }
         self.select_tab(to, window, cx);
     }
@@ -348,6 +468,7 @@ impl Workspace {
         }
         if pane < t.panes.len() {
             t.panes.remove(pane);
+            t.manual = t.manual.take().map(|m| without(m, pane));
             t.focused = pane.min(t.panes.len() - 1);
         }
         if let [PaneView::View(_)] = t.panes.as_slice()
@@ -509,6 +630,7 @@ impl Workspace {
             .child(
                 div()
                     .id(("pane-head", i))
+                    .when(self.chromeless(), Styled::hidden)
                     .h(px(22.))
                     .flex_none()
                     .px(px(6.))

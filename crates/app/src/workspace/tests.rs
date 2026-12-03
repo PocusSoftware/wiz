@@ -5,7 +5,7 @@ use std::sync::{MutexGuard, OnceLock};
 use gpui::{TestAppContext, VisualTestContext, size};
 use wiz_core::config::Settings;
 
-use super::split::{grid_layout, layout};
+use super::split::{Dir, grid_layout, layout, place, without};
 use super::*;
 
 #[test]
@@ -31,6 +31,30 @@ fn split_layout_fits_the_window() {
         Some(vec![vec![0, 3], vec![1, 4], vec![2, 5]])
     );
     assert_eq!(grid_layout(5), vec![vec![0, 3], vec![1, 4], vec![2]]);
+}
+
+#[test]
+fn directional_splits_place_the_new_pane_beside_its_anchor() {
+    let one = vec![vec![0]];
+    assert_eq!(place(one.clone(), 0, Dir::Right, 1), vec![vec![0], vec![1]]);
+    assert_eq!(place(one.clone(), 0, Dir::Left, 1), vec![vec![1], vec![0]]);
+    assert_eq!(place(one.clone(), 0, Dir::Down, 1), vec![vec![0, 1]]);
+    assert_eq!(place(one, 0, Dir::Up, 1), vec![vec![1, 0]]);
+    let grid = vec![vec![0, 2], vec![1]];
+    assert_eq!(
+        place(grid.clone(), 2, Dir::Right, 3),
+        vec![vec![0, 2], vec![3], vec![1]]
+    );
+    assert_eq!(
+        place(grid.clone(), 1, Dir::Up, 3),
+        vec![vec![0, 2], vec![3, 1]]
+    );
+    assert_eq!(
+        place(grid.clone(), 9, Dir::Up, 3),
+        vec![vec![0, 2], vec![1], vec![3]]
+    );
+    assert_eq!(without(grid.clone(), 0), vec![vec![1], vec![0]]);
+    assert_eq!(without(grid, 1), vec![vec![0, 1]]);
 }
 
 // ---------- UI flows, driven headless through gpui's test platform ----------
@@ -1038,7 +1062,7 @@ fn select_tab_by_number_and_pin(cx: &mut TestAppContext) {
             first_mouse: false,
         });
     };
-    // Tabs start after the hat: pinned "a" is 40 px wide, then "c" at 220 px.
+    // Tabs start after the hat: pinned "a" is 40 px wide, then "c" at 222 px.
     middle(cx, 60.);
     assert_eq!(labels(&root, cx), ["a", "c", "b"]);
     middle(cx, 150.);
@@ -1050,6 +1074,14 @@ fn select_tab_by_number_and_pin(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("escape");
     assert!(root.read_with(cx, |r, _| r.tab_menu.is_none()));
+}
+
+#[gpui::test]
+fn a_wide_tab_ends_where_the_host_list_does(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    let (w, _) = root.read_with(cx, |r, _| r.tab_width(px(1400.)));
+    assert_eq!(38. + w, 260.);
 }
 
 #[gpui::test]
@@ -1404,6 +1436,37 @@ fn a_local_terminal_opens_as_a_tab_and_beside_itself(cx: &mut TestAppContext) {
         );
         assert_eq!(t.focused, 1);
     });
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn directional_splits_keep_their_arrangement(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, |r, w, cx| r.open_local_shell(None, None, w, cx));
+    wait(cx, &root, "a local terminal tab", |r, _| r.tabs.len() == 1);
+    cx.dispatch_action(SplitDown);
+    wait(cx, &root, "a pane below", |r, _| {
+        term(r).is_some_and(|t| t.panes.len() == 2)
+    });
+    assert_eq!(
+        root.read_with(cx, |r, _| term(r).unwrap().layout.clone()),
+        vec![vec![0, 1]]
+    );
+    cx.dispatch_action(SplitLeft);
+    wait(cx, &root, "a pane on the left", |r, _| {
+        term(r).is_some_and(|t| t.panes.len() == 3)
+    });
+    assert_eq!(
+        root.read_with(cx, |r, _| term(r).unwrap().layout.clone()),
+        vec![vec![2], vec![0, 1]]
+    );
+    root.update_in(cx, |r, w, cx| r.close_pane(r.active, 0, w, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        root.read_with(cx, |r, _| term(r).unwrap().layout.clone()),
+        vec![vec![1], vec![0]]
+    );
 }
 
 #[gpui::test]
@@ -2148,4 +2211,23 @@ impl TrustPrompt for TrustAll {
     fn trust_new_host(&self, _: &str, _: u16, _: &str) -> bool {
         true
     }
+}
+
+#[gpui::test]
+fn terminal_only_hides_the_bar_while_a_tab_is_open(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    let height = |cx: &mut VisualTestContext| {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        root.read_with(cx, |r, _| r.content_bounds.get().0.size.height)
+    };
+    logs_tab(&root, cx, "a");
+    assert_eq!(height(cx), px(900. - TITLEBAR_H));
+    crate::prefs::update(|s| s.hide_chrome = Some(true)).unwrap();
+    assert_eq!(height(cx), px(900.));
+    cx.dispatch_action(OpenSettings);
+    assert_eq!(height(cx), px(900. - TITLEBAR_H));
+    cx.dispatch_action(OpenSettings);
+    assert_eq!(height(cx), px(900.));
 }

@@ -6,7 +6,7 @@ use gpui::{Anchor, Div, ElementId, MouseButton, Point, anchored, point};
 use super::home::address;
 use super::hosts::card_icon;
 use super::*;
-use crate::widgets::{menu_panel, menu_row};
+use crate::widgets::{menu_danger_row, menu_panel, menu_row};
 
 /// A tab being dragged to a new place; also draws itself under the mouse.
 #[derive(Clone)]
@@ -247,25 +247,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A row of a menu.
-    pub(super) fn menu_item(
-        id: impl Into<ElementId>,
-        text: impl Into<SharedString>,
-    ) -> Stateful<Div> {
-        keyboard(div().id(id))
-            .focus(|s| s.bg(c(palette().hover)))
-            .h(px(26.))
-            .px_2()
-            .flex()
-            .items_center()
-            .rounded(px(2.))
-            .cursor_pointer()
-            .hover(|s| s.bg(c(palette().hover)))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .child(text.into())
-    }
-
     /// `items` in a menu `width` wide with its `corner` at `at`, drawn over everything. A
     /// click anywhere else closes it.
     pub(super) fn menu_overlay(
@@ -330,24 +311,26 @@ impl Workspace {
     /// the session's own process (the login shell or the tab's command).
     fn signal_menu(&self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let signals = [
-            ("Hang up (HUP)", Sig::HUP),
-            ("Interrupt (INT)", Sig::INT),
-            ("Terminate (TERM)", Sig::TERM),
-            ("Kill (KILL)", Sig::KILL),
+            ("unplug", "Hang up (HUP)", Sig::HUP),
+            ("pause", "Interrupt (INT)", Sig::INT),
+            ("stop", "Terminate (TERM)", Sig::TERM),
+            ("octagon-x", "Kill (KILL)", Sig::KILL),
         ];
         let items: Vec<_> = signals
             .into_iter()
             .enumerate()
-            .map(|(i, (text, sig))| {
-                Self::menu_item(("tm-sig", i), text).on_click(cx.listener(move |t, _, w, cx| {
-                    if let Some(TabKind::Terminal(term)) =
-                        t.tabs.iter().find(|t| t.id == id).map(|t| &t.kind)
-                        && let Some(pane) = term.focused_shell()
-                    {
-                        pane.view.read(cx).signal(sig.clone());
-                    }
-                    t.close_tab_menu(w, cx);
-                }))
+            .map(|(i, (icon_name, text, sig))| {
+                menu_row(("tm-sig", i), icon_name, text, "").on_click(cx.listener(
+                    move |t, _, w, cx| {
+                        if let Some(TabKind::Terminal(term)) =
+                            t.tabs.iter().find(|t| t.id == id).map(|t| &t.kind)
+                            && let Some(pane) = term.focused_shell()
+                        {
+                            pane.view.read(cx).signal(sig.clone());
+                        }
+                        t.close_tab_menu(w, cx);
+                    },
+                ))
             })
             .collect();
         self.menu_overlay(id as usize, at, Anchor::TopLeft, MENU_W, items, cx)
@@ -372,28 +355,36 @@ impl Workspace {
             return Some(self.signal_menu(id, at, cx));
         }
         let mut items = vec![
-            Self::menu_item("tm-pin", if tab.pinned { "Unpin tab" } else { "Pin tab" }).on_click(
-                cx.listener(move |t, _, w, cx| {
-                    t.toggle_pin_tab(id, cx);
-                    t.close_tab_menu(w, cx);
-                }),
-            ),
-            Self::menu_item("tm-rename", "Rename").on_click(cx.listener(move |t, _, w, cx| {
-                t.tab_menu = None;
-                t.start_rename(id, w, cx);
+            menu_row(
+                "tm-pin",
+                if tab.pinned { "pin-off" } else { "pin" },
+                if tab.pinned { "Unpin tab" } else { "Pin tab" },
+                "",
+            )
+            .on_click(cx.listener(move |t, _, w, cx| {
+                t.toggle_pin_tab(id, cx);
+                t.close_tab_menu(w, cx);
             })),
-        ];
-        if matches!(tab.kind, TabKind::Terminal(_)) {
-            items.push(Self::menu_item("tm-dup", "Duplicate").on_click(cx.listener(
+            menu_row("tm-rename", "pencil", "Rename", "").on_click(cx.listener(
                 move |t, _, w, cx| {
                     t.tab_menu = None;
-                    t.duplicate_tab(id, w, cx);
+                    t.start_rename(id, w, cx);
                 },
-            )));
+            )),
+        ];
+        if matches!(tab.kind, TabKind::Terminal(_)) {
+            items.push(
+                menu_row("tm-dup", "copy", "Duplicate", "").on_click(cx.listener(
+                    move |t, _, w, cx| {
+                        t.tab_menu = None;
+                        t.duplicate_tab(id, w, cx);
+                    },
+                )),
+            );
         }
         if matches!(tab.kind, TabKind::Desktop(_)) {
             items.push(
-                Self::menu_item("tm-stop-desktop", "Stop VNC desktop").on_click(cx.listener(
+                menu_row("tm-stop-desktop", "stop", "Stop VNC desktop", "").on_click(cx.listener(
                     move |t, _, w, cx| {
                         t.tab_menu = None;
                         t.overlay = Some(Overlay::ConfirmStopDesktop(id));
@@ -407,10 +398,12 @@ impl Workspace {
             && t.focused_shell().is_some_and(|p| p.conn.is_some())
         {
             items.push(
-                Self::menu_item("tm-signal", "Send signal").on_click(cx.listener(|t, _, _, cx| {
-                    t.tab_signals = true;
-                    cx.notify();
-                })),
+                menu_row("tm-signal", "zap", "Send signal", "").on_click(cx.listener(
+                    |t, _, _, cx| {
+                        t.tab_signals = true;
+                        cx.notify();
+                    },
+                )),
             );
         }
         items.extend(self.group_items(tab, cx));
@@ -419,9 +412,11 @@ impl Workspace {
             let into = o.id;
             let name = o.name.clone().unwrap_or_else(|| o.label.clone());
             items.push(
-                Self::menu_item(
+                menu_row(
                     ("tm-merge", into as usize),
+                    "columns",
                     format!("Merge into {}", privacy::redact(&name)),
+                    "",
                 )
                 .on_click(cx.listener(move |t, _, w, cx| {
                     t.tab_menu = None;
@@ -430,7 +425,7 @@ impl Workspace {
             );
         }
         items.push(
-            Self::menu_item("tm-window", "Open in new window").on_click(cx.listener(
+            menu_row("tm-window", "app-window", "Open in new window", "").on_click(cx.listener(
                 move |t, _, w, cx| {
                     t.tab_menu = None;
                     t.pop_out(id, w, cx);
@@ -439,15 +434,15 @@ impl Workspace {
         );
         if let Some(main) = self.other_windows(cx).into_iter().next() {
             items.push(
-                Self::menu_item("tm-back", "Move to other window").on_click(cx.listener(
-                    move |t, _, w, cx| {
+                menu_row("tm-back", "arrow-left-right", "Move to other window", "").on_click(
+                    cx.listener(move |t, _, w, cx| {
                         t.tab_menu = None;
                         t.move_to(id, main, w, cx);
-                    },
-                )),
+                    }),
+                ),
             );
         }
-        items.push(Self::menu_item("tm-close", "Close").on_click(cx.listener(
+        items.push(menu_row("tm-close", "x", "Close", "").on_click(cx.listener(
             move |t, _, w, cx| {
                 t.tab_menu = None;
                 if let Some(ix) = t.tabs.iter().position(|t| t.id == id) {
@@ -503,7 +498,7 @@ impl Workspace {
                 .into_any_element(),
             menu_row(
                 "hm-pin",
-                "pin",
+                if pinned { "pin-off" } else { "pin" },
                 if pinned { "Unpin" } else { "Pin to top" },
                 "",
             )
@@ -524,8 +519,7 @@ impl Workspace {
                     t.duplicate_host(ix, w, cx);
                 }))
                 .into_any_element(),
-            menu_row("hm-del", "trash", "Delete", "")
-                .text_color(c(danger()))
+            menu_danger_row("hm-del", "trash", "Delete", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
                     t.close_tab_menu(w, cx);
                     t.ask_delete_host(ix, w, cx);
@@ -540,7 +534,7 @@ impl Workspace {
     fn split_menu_view(&self, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let same = Self::split_row(
             "sm-same",
-            icon("columns", 14., palette().muted),
+            icon("columns", 14., palette().text),
             "Same server".into(),
             None,
             crate::shortcuts::label("split").into(),
@@ -566,7 +560,7 @@ impl Workspace {
         }));
         let local = Self::split_row(
             "sm-local-docker",
-            icon("container", 14., palette().muted),
+            icon("container", 14., palette().text),
             "Local Docker".into(),
             None,
             SharedString::default(),
@@ -578,7 +572,7 @@ impl Workspace {
         }));
         let terminal = Self::split_row(
             "sm-local-terminal",
-            icon("terminal", 14., palette().muted),
+            icon("terminal", 14., palette().text),
             "Local terminal".into(),
             None,
             SharedString::default(),
@@ -667,16 +661,16 @@ impl Workspace {
         actions: impl IntoIterator<Item = Stateful<Div>>,
     ) -> Stateful<Div> {
         keyboard(div().id(id))
-            .focus(|s| s.bg(c(palette().hover)))
+            .focus(|s| s.bg(c(palette().active)))
             .h(px(if subtitle.is_some() { 38. } else { 30. }))
             .pl_2()
             .pr_1()
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(2.))
+            .rounded(px(4.))
             .cursor_pointer()
-            .hover(|s| s.bg(c(palette().hover)))
+            .hover(|s| s.bg(c(palette().active)))
             .whitespace_nowrap()
             .child(lead)
             .child(

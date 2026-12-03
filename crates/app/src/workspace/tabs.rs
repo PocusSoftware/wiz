@@ -11,6 +11,7 @@ use super::*;
 const HOME_W: f32 = 38.;
 const NEW_TAB_W: f32 = 28.;
 const PIN_W: f32 = 40.;
+const TAB_MAX_W: f32 = home::LIST_W - HOME_W;
 
 impl Workspace {
     pub(super) fn push_tab(
@@ -271,8 +272,9 @@ impl Workspace {
     }
 
     pub(super) fn tab_width(&self, window_w: Pixels) -> (f32, bool) {
-        // Share the space between the hat and the buttons on the right: tabs are 220 px
-        // wide until they don't fit, then narrow down to 110 px and the strip scrolls.
+        // Share the space between the hat and the buttons on the right: a tab is as wide
+        // as the host list beside the hat (so the first one lines up with its edge) until
+        // they don't fit, then they narrow down to 110 px and the strip scrolls.
         const RESERVED: f32 = HOME_W + 4. * 24. + 3. + 8. + 3. * 40. + 32.;
         let new_tab_w = if crate::prefs::get().show_new_tab_button() {
             NEW_TAB_W
@@ -287,7 +289,11 @@ impl Workspace {
         let room = f32::from(window_w) - RESERVED - new_tab_w - pinned as f32 * PIN_W - headers;
         let squeezed = room / (wide.max(1) as f32) < 110.;
         let room = if squeezed { room - NEW_TAB_W } else { room };
-        ((room / wide.max(1) as f32).clamp(110., 220.), squeezed)
+        ((room / wide.max(1) as f32).clamp(110., TAB_MAX_W), squeezed)
+    }
+
+    pub(super) fn chromeless(&self) -> bool {
+        self.page == Page::Tab && !self.tabs.is_empty() && crate::prefs::get().hide_chrome()
     }
 
     /// The tab strip doubles as the title bar: empty space drags the window.

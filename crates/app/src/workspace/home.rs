@@ -12,7 +12,7 @@ use super::*;
 /// Below this page width the details hide, and a click on a host opens a terminal.
 const WIDE_W: f32 = 640.;
 /// Width of the host list next to the details.
-const LIST_W: f32 = 260.;
+pub(super) const LIST_W: f32 = 260.;
 
 /// Where a host is listed on the hosts page.
 #[derive(Debug, Clone, PartialEq)]
