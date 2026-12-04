@@ -9,6 +9,7 @@ impl GuiPrompt {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let req = TrustRequest {
             attempt: self.attempt,
+            proof: self.proof,
             host: host.into(),
             port,
             fingerprint: fingerprint.into(),
@@ -113,6 +114,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if host.protocol == Protocol::Rdp {
+            self.open_rdp(host, window, cx);
+            return;
+        }
         let account = host.account();
         if let Some(live) = self.conns.get(&account) {
             if let Some(conn) = live.open() {
@@ -192,6 +197,7 @@ impl Workspace {
                 .unwrap_or_else(|_| PathBuf::from("known_hosts")),
             prompt: Arc::new(GuiPrompt {
                 attempt: id,
+                proof: Proof::HostKey,
                 tx: self.trust_tx.clone(),
                 prompting: prompting.clone(),
             }),
@@ -438,6 +444,7 @@ impl Workspace {
             }
             Open::Docker => self.open_docker(host, conn, password, None, window, cx),
             Open::Desktop => self.open_desktop(&host, conn, window, cx),
+            Open::Rdp(rdp) => self.open_rdp_tab(&rdp, Some(conn), window, cx),
             Open::SplitDocker(tab) => self.open_docker(host, conn, password, Some(tab), window, cx),
             Open::Sftp => self.open_sftp(host, conn, None, window, cx),
             Open::SplitSftp(tab) => self.open_sftp(host, conn, Some(tab), window, cx),

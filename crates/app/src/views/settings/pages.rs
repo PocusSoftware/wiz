@@ -589,6 +589,16 @@ impl SettingsView {
                 cx,
             ))
             .child(self.toggle(
+                "x-desktop-performance",
+                "Remote desktop performance mode",
+                "VNC and RDP desktops use 16 bit color, and RDP turns off the wallpaper, \
+                 themes, animations and font smoothing. Less to send on a slow link. Applies \
+                 to desktops opened after the change.",
+                s.desktop_performance(),
+                |s, v| s.desktop_performance = Some(v),
+                cx,
+            ))
+            .child(self.toggle(
                 "x-hide-chrome",
                 "Terminal only",
                 "Hides the tab bar, window buttons and pane titles while a tab is open, so \

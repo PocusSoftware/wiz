@@ -39,6 +39,7 @@ impl Workspace {
         let live = self.conns.get(&account).is_some_and(|l| l.open().is_some());
         let subtitle = [
             logo(h, crate::prefs::get().show_os_logos()).map(|l| l.title.to_string()),
+            (h.protocol == Protocol::Rdp).then(|| "Remote desktop (RDP)".to_string()),
             h.group.as_deref().map(|g| privacy::redact(g).into_owned()),
             live.then(|| "Connected".to_string()),
         ]
@@ -53,6 +54,25 @@ impl Workspace {
                 .text_xs()
                 .text_color(c(palette().placeholder))
                 .child(text.to_string())
+        };
+        let act = |id: &'static str, name: &str, tip: &str, main: bool, what: fn() -> Open| {
+            action(id, name, tip, main)
+                .on_click(cx.listener(move |t, _, w, cx| t.open_host(ix, what(), w, cx)))
+        };
+        let actions = match h.protocol {
+            Protocol::Ssh => vec![
+                act("d-shell", "terminal", "New terminal", true, || Open::Shell),
+                act("d-files", "folder", "Files (SFTP)", false, || Open::Sftp),
+                act("d-docker", "container", "Docker containers", false, || {
+                    Open::Docker
+                }),
+                act("d-desktop", "monitor", "VNC desktop", false, || {
+                    Open::Desktop
+                }),
+            ],
+            Protocol::Rdp => vec![act("d-rdp", "monitor", "Remote desktop", true, || {
+                Open::Desktop
+            })],
         };
         let open: Vec<AnyElement> = tabs_of(&self.tabs, &account)
             .into_iter()
@@ -120,31 +140,7 @@ impl Workspace {
                             .on_click(cx.listener(move |t, _, w, cx| t.ask_delete_host(ix, w, cx))),
                     ),
             )
-            .child(
-                div()
-                    .mt_4()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        action("d-shell", "terminal", "New terminal", true).on_click(
-                            cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Shell, w, cx)),
-                        ),
-                    )
-                    .child(action("d-files", "folder", "Files (SFTP)", false).on_click(
-                        cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Sftp, w, cx)),
-                    ))
-                    .child(
-                        action("d-docker", "container", "Docker containers", false).on_click(
-                            cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Docker, w, cx)),
-                        ),
-                    )
-                    .child(
-                        action("d-desktop", "monitor", "VNC desktop", false).on_click(
-                            cx.listener(move |t, _, w, cx| t.open_host(ix, Open::Desktop, w, cx)),
-                        ),
-                    ),
-            )
+            .child(div().mt_4().flex().flex_wrap().gap_2().children(actions))
             .when(!open.is_empty(), |d| {
                 d.child(heading("Open now"))
                     .child(div().flex().flex_col().gap_1().children(open))
@@ -236,6 +232,13 @@ impl Workspace {
             .flex_col()
             .child(row("Address", address(h), palette().text))
             .child(row("Sign in", sign_in, palette().muted))
+            .when_some(h.domain.as_deref(), |d, domain| {
+                d.child(row(
+                    "Domain",
+                    privacy::redact(domain).into_owned(),
+                    palette().muted,
+                ))
+            })
             .when_some(through, |d, (path, color)| {
                 d.child(row("Through", path, color))
             })

@@ -1,5 +1,6 @@
-//! A remote desktop tab: the user's desktop on a Linux server (`wiz_core::desktop`), sized to
-//! the tab, with keyboard, mouse and clipboard text passed through.
+//! A remote desktop tab: the user's VNC desktop on a Linux server or an RDP server
+//! (`wiz_core::desktop`), sized to the tab, with keyboard, mouse and clipboard text passed
+//! through.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -13,7 +14,9 @@ use gpui::{
     div, prelude::*, px, size,
 };
 use tokio::sync::mpsc;
-use wiz_core::desktop::{self, Event, Frame, Input};
+use wiz_core::config::Host;
+use wiz_core::desktop::{self, CertVerifier, Event, Frame, Input, Quality};
+use wiz_core::secrets::{self, Kind};
 use wiz_core::session::Connection;
 
 use crate::privacy;
@@ -25,6 +28,19 @@ use crate::widgets::{icon, primary_button};
 const WHEEL_STEP: f32 = 24.;
 /// Below this the tab is too small to be worth resizing the desktop to.
 const MIN_SIZE: (u16, u16) = (320, 200);
+
+/// Where the desktop comes from.
+#[derive(Clone)]
+pub enum Source {
+    /// The user's Xvnc desktop on the SSH server.
+    Xvnc(Arc<Connection>),
+    /// An RDP server, reached directly or through its last jump host.
+    Rdp {
+        host: Box<Host>,
+        via: Option<Arc<Connection>>,
+        certs: CertVerifier,
+    },
+}
 
 enum State {
     /// Waiting for the tab's size, to start the desktop at it.
@@ -38,7 +54,7 @@ enum State {
 }
 
 pub struct DesktopView {
-    conn: Arc<Connection>,
+    source: Source,
     state: State,
     focus: FocusHandle,
     /// The frame as an image, with the serial it was made from.
@@ -60,14 +76,14 @@ pub struct DesktopView {
 }
 
 impl DesktopView {
-    pub fn new(conn: Arc<Connection>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         cx.on_focus_in(&focus, window, |this, _, cx| this.send_clipboard(cx))
             .detach();
         cx.on_blur(&focus, window, |this, _, _| this.release_all())
             .detach();
         Self {
-            conn,
+            source,
             state: State::Waiting,
             focus,
             image: None,
@@ -83,15 +99,61 @@ impl DesktopView {
         }
     }
 
+    /// Only an Xvnc desktop keeps running on the server after its tab closes.
+    pub fn can_stop(&self) -> bool {
+        matches!(self.source, Source::Xvnc(_))
+    }
+
+    #[cfg(test)]
+    pub fn is_shown(&self) -> bool {
+        matches!(self.state, State::Shown { .. })
+    }
+
+    fn protocol(&self) -> &'static str {
+        match self.source {
+            Source::Xvnc(_) => "VNC",
+            Source::Rdp { .. } => "RDP",
+        }
+    }
+
     /// Start (or find) the desktop on the server at `width` x `height` and show it.
     fn start(&mut self, width: u16, height: u16, cx: &mut Context<Self>) {
         self.state = State::Starting;
         self.image = None;
-        let conn = self.conn.clone();
+        let source = self.source.clone();
+        let quality = if crate::prefs::get().desktop_performance() {
+            Quality::Fast
+        } else {
+            Quality::Full
+        };
         cx.spawn(async move |this, cx| {
             let r = runtime::spawn(async move {
-                let socket = desktop::start(&conn, width, height).await?;
-                desktop::open(&conn, &socket).await
+                match source {
+                    Source::Xvnc(conn) => {
+                        let socket = desktop::start(&conn, width, height).await?;
+                        desktop::open(&conn, &socket, quality).await
+                    }
+                    Source::Rdp { host, via, certs } => {
+                        let account = host.account();
+                        // The Keychain can block on a system prompt.
+                        let password = tokio::task::spawn_blocking(move || {
+                            secrets::get(Kind::Password, &account)?.ok_or_else(|| {
+                                wiz_core::Error::NoCredentials(format!("no password for {account}"))
+                            })
+                        })
+                        .await
+                        .map_err(|e| wiz_core::Error::Remote(e.to_string()))??;
+                        desktop::connect_rdp(
+                            &host,
+                            via.as_deref(),
+                            &password,
+                            (width, height),
+                            quality,
+                            certs,
+                        )
+                        .await
+                    }
+                }
             })
             .await;
             let mut events = match r {
@@ -138,9 +200,10 @@ impl DesktopView {
             }
             Event::Bell => {}
             Event::Closed(e) => {
+                let protocol = self.protocol();
                 let why = match e {
-                    Some(e) => format!("The VNC connection ended: {e}"),
-                    None => "The VNC connection ended.".into(),
+                    Some(e) => format!("The {protocol} connection ended: {e}"),
+                    None => format!("The {protocol} connection ended."),
                 };
                 self.end(why, cx);
             }
@@ -204,6 +267,15 @@ impl DesktopView {
             cx.stop_propagation();
             return;
         }
+        // A Mac shortcut, as Windows has it, unless Wiz uses those keys itself.
+        if matches!(self.source, Source::Rdp { .. })
+            && let Some(keys) = crate::platform::remote_shortcut(ks.modifiers, &ks.key)
+            && crate::shortcuts::taken_by(&ks.unparse(crate::platform::OS), "").is_none()
+        {
+            self.chord(&keys);
+            cx.stop_propagation();
+            return;
+        }
         // The platform key (Cmd) stays with Wiz's own shortcuts.
         if ks.modifiers.platform {
             return;
@@ -250,37 +322,49 @@ impl DesktopView {
         self.mods = m;
     }
 
-    /// Wiz's paste shortcut: hand the local clipboard to the desktop, then press Shift+Insert
-    /// there, which pastes in nearly every X program (xterm included, unlike Ctrl+V).
+    /// Wiz's paste shortcut: hand the local clipboard to the desktop, then paste there:
+    /// Ctrl+V on RDP, Shift+Insert on VNC, which pastes in nearly every X program (xterm
+    /// included, unlike Ctrl+V).
     fn paste(&mut self, cx: &mut Context<Self>) {
         self.clipboard = None;
         self.send_clipboard(cx);
-        let key = |name: &str| desktop::keysym(name, None).unwrap_or_default();
-        let held = self.mods;
+        self.chord(match self.source {
+            Source::Xvnc(_) => &["shift", "insert"],
+            Source::Rdp { .. } => &["control", "v"],
+        });
+    }
+
+    /// Press `keys` together on the server and let go. Modifiers held here that aren't
+    /// among them are let go around it, so the chord stays the one it says.
+    fn chord(&self, keys: &[&str]) {
+        let held = [
+            ("shift", self.mods.shift),
+            ("control", self.mods.control),
+            ("alt", self.mods.alt),
+        ];
+        let is_held = |name: &str| held.iter().any(|&(n, on)| on && n == name);
         let press = |name: &str, down: bool| {
-            self.send(Input::Key {
-                keysym: key(name),
-                down,
-            })
+            if let Some(keysym) = desktop::keysym(name, None) {
+                self.send(Input::Key { keysym, down });
+            }
         };
-        // Control or Alt held for the shortcut would turn it into another one.
-        for (on, name) in [(held.control, "control"), (held.alt, "alt")] {
-            if on {
-                press(name, false);
-            }
+        let lifted: Vec<&str> = held
+            .iter()
+            .filter(|&&(n, on)| on && !keys.contains(&n))
+            .map(|&(n, _)| n)
+            .collect();
+        let pressed: Vec<&str> = keys.iter().copied().filter(|k| !is_held(k)).collect();
+        for name in &lifted {
+            press(name, false);
         }
-        if !held.shift {
-            press("shift", true);
+        for name in &pressed {
+            press(name, true);
         }
-        press("insert", true);
-        press("insert", false);
-        if !held.shift {
-            press("shift", false);
+        for name in pressed.iter().rev() {
+            press(name, false);
         }
-        for (on, name) in [(held.control, "control"), (held.alt, "alt")] {
-            if on {
-                press(name, true);
-            }
+        for name in &lifted {
+            press(name, true);
         }
     }
 
@@ -359,7 +443,10 @@ impl DesktopView {
 
     /// End the desktop on the server, closing every program on it.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        let conn = self.conn.clone();
+        let Source::Xvnc(conn) = &self.source else {
+            return;
+        };
+        let conn = conn.clone();
         self.end("VNC desktop stopped.".into(), cx);
         cx.spawn(async move |this, cx| {
             let r = runtime::spawn(async move { desktop::stop(&conn).await }).await;
@@ -377,7 +464,10 @@ impl DesktopView {
     fn placeholder(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (text, ended) = match &self.state {
             State::Shown { .. } => return None,
-            State::Waiting | State::Starting => ("Starting the VNC desktop...".into(), false),
+            State::Waiting | State::Starting => (
+                format!("Starting the {} desktop...", self.protocol()),
+                false,
+            ),
             State::Ended(why) => (privacy::redact(why).into_owned(), true),
         };
         Some(
@@ -508,7 +598,7 @@ mod tests {
     use std::time::Duration;
 
     use gpui::{Entity, TestAppContext, VisualTestContext};
-    use wiz_core::config::{AuthMethod, Host};
+    use wiz_core::config::{AuthMethod, Host, Protocol};
     use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
     use wiz_core::session::Credentials;
 
@@ -521,9 +611,9 @@ mod tests {
         }
     }
 
-    /// A connection to the docker key server (`docker/`).
-    fn connect(dir: &tempfile::TempDir) -> Arc<Connection> {
-        let host = Host {
+    /// The docker key server (`docker/`).
+    fn connect_host() -> Host {
+        Host {
             name: "t".into(),
             host: "127.0.0.1".into(),
             port: 2223,
@@ -538,8 +628,15 @@ mod tests {
             forward_agent: false,
             forward_x11: false,
             forwards: Vec::new(),
+            protocol: Protocol::Ssh,
+            domain: None,
             auth: AuthMethod::Agent,
-        };
+        }
+    }
+
+    /// A connection to the docker key server.
+    fn connect(dir: &tempfile::TempDir) -> Arc<Connection> {
+        let host = connect_host();
         let creds = Credentials::Key {
             path: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../docker/keys/ed25519"),
@@ -563,6 +660,88 @@ mod tests {
         on
     }
 
+    /// An RDP tab showing a desktop, and what it sends the server.
+    #[cfg(target_os = "macos")]
+    fn rdp_view(cx: &mut TestAppContext) -> (&mut VisualTestContext, mpsc::Receiver<Input>) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Source::Rdp {
+            host: Box::new(Host {
+                port: 3389,
+                protocol: Protocol::Rdp,
+                ..connect_host()
+            }),
+            via: None,
+            certs: CertVerifier {
+                path: dir.path().join("rdp_known_hosts"),
+                prompt: Arc::new(TrustAll),
+            },
+        };
+        let (tx, rx) = mpsc::channel(64);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut v = DesktopView::new(source, window, cx);
+            v.state = State::Shown {
+                frame: Arc::default(),
+                input: tx,
+            };
+            v
+        });
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.run_until_parked();
+        (cx, rx)
+    }
+
+    /// Key presses sent, by keysym name, `+` for down and `-` for up.
+    #[cfg(target_os = "macos")]
+    fn keys_sent(rx: &mut mpsc::Receiver<Input>) -> Vec<String> {
+        let names = ["shift", "control", "alt", "home", "left", "v", "c", "k"];
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|i| match i {
+                Input::Key { keysym, down } => {
+                    let name = names
+                        .into_iter()
+                        .find(|n| desktop::keysym(n, None) == Some(keysym))?;
+                    Some(format!("{}{name}", if down { "+" } else { "-" }))
+                }
+                Input::Clipboard(text) => Some(format!("clipboard {text}")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn mac_shortcuts_reach_an_rdp_desktop_as_windows_ones(cx: &mut TestAppContext) {
+        let _g = crate::testing::GLOBALS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (cx, mut rx) = rdp_view(cx);
+        cx.simulate_keystrokes("cmd-c");
+        assert_eq!(keys_sent(&mut rx), ["+control", "+c", "-c", "-control"]);
+        // Option is Alt on the server, let go around the word jump.
+        cx.simulate_modifiers_change(Modifiers::alt());
+        cx.simulate_keystrokes("alt-left");
+        cx.simulate_modifiers_change(Modifiers::default());
+        let sent = keys_sent(&mut rx);
+        let jump = [
+            "+alt", "-alt", "+control", "+left", "-left", "-control", "+alt", "-alt",
+        ];
+        assert_eq!(sent, jump);
+        // Shift held selects to the line start: it stays down.
+        cx.simulate_modifiers_change(Modifiers::command_shift());
+        cx.simulate_keystrokes("cmd-shift-left");
+        cx.simulate_modifiers_change(Modifiers::default());
+        assert_eq!(keys_sent(&mut rx), ["+shift", "+home", "-home", "-shift"]);
+        // Wiz's own shortcut stays Wiz's.
+        cx.simulate_keystrokes("cmd-k");
+        assert!(keys_sent(&mut rx).is_empty());
+        cx.write_to_clipboard(ClipboardItem::new_string("hi".into()));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(
+            keys_sent(&mut rx),
+            ["clipboard hi", "+control", "+v", "-v", "-control"]
+        );
+    }
+
     #[gpui::test]
     fn keys_reach_the_desktop(cx: &mut TestAppContext) {
         if !docker() {
@@ -572,7 +751,7 @@ mod tests {
         let conn = connect(&dir);
         let (tx, mut rx) = mpsc::channel(64);
         let (view, cx) = cx.add_window_view(|window, cx| {
-            let mut v = DesktopView::new(conn, window, cx);
+            let mut v = DesktopView::new(Source::Xvnc(conn), window, cx);
             v.state = State::Shown {
                 frame: Arc::default(),
                 input: tx,
@@ -603,7 +782,7 @@ mod tests {
         let conn = connect(&dir);
         let (tx, mut rx) = mpsc::channel(64);
         let (view, cx) = cx.add_window_view(|window, cx| {
-            let mut v = DesktopView::new(conn, window, cx);
+            let mut v = DesktopView::new(Source::Xvnc(conn), window, cx);
             v.state = State::Shown {
                 frame: Arc::default(),
                 input: tx,
@@ -657,8 +836,8 @@ mod tests {
         let conn = connect(&dir);
         // A desktop left running would keep its old size.
         runtime::rt().block_on(desktop::stop(&conn)).unwrap();
-        let (view, cx) =
-            cx.add_window_view(|window, cx| DesktopView::new(conn.clone(), window, cx));
+        let (view, cx) = cx
+            .add_window_view(|window, cx| DesktopView::new(Source::Xvnc(conn.clone()), window, cx));
         cx.simulate_resize(size(px(900.), px(630.)));
         let shown = |view: &Entity<DesktopView>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| match &v.state {

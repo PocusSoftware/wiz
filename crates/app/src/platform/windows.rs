@@ -20,8 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub use super::ctrl::{
-    MODIFIER_HINT, ZOOM_KEYS, default_shortcut, fixed_bindings, font_exists, format_keys, is_fixed,
-    link_click, on_window_open, terminal_chord, terminal_shortcut, view_shortcut,
+    FULL_SCREEN_KEYS, MODIFIER_HINT, ZOOM_KEYS, default_shortcut, fixed_bindings, font_exists,
+    format_keys, is_fixed, link_click, on_window_open, remote_shortcut, terminal_chord,
+    terminal_shortcut, view_shortcut,
 };
 
 pub const PASTE_KEYS: &[&str] = &["Ctrl+V", "Shift+Insert"];

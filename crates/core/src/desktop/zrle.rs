@@ -3,17 +3,26 @@
 
 use flate2::{Decompress, FlushDecompress};
 
+use super::Quality;
+
 pub(super) struct Zrle {
     zlib: Decompress,
     data: Vec<u8>,
+    quality: Quality,
 }
 
 impl Zrle {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(quality: Quality) -> Self {
         Self {
             zlib: Decompress::new(true),
             data: Vec::new(),
+            quality,
         }
+    }
+
+    /// The pixel format the connection asked for.
+    pub(super) fn quality(&self) -> Quality {
+        self.quality
     }
 
     /// The `w` x `h` rectangle in `compressed` as BGRA pixels.
@@ -24,7 +33,7 @@ impl Zrle {
         h: usize,
     ) -> Result<Vec<u8>, String> {
         self.inflate(compressed)?;
-        tiles(&self.data, w, h).ok_or_else(|| "damaged ZRLE update".into())
+        tiles(&self.data, self.quality, w, h).ok_or_else(|| "damaged ZRLE update".into())
     }
 
     fn inflate(&mut self, compressed: &[u8]) -> Result<(), String> {
@@ -49,6 +58,7 @@ impl Zrle {
 struct Reader<'a> {
     data: &'a [u8],
     at: usize,
+    quality: Quality,
 }
 
 impl Reader<'_> {
@@ -58,11 +68,12 @@ impl Reader<'_> {
         Some(b)
     }
 
-    /// A compressed pixel: blue, green, red, as the 32 bit format asked for in `rfb`.
+    /// A compact pixel in the format asked for in `rfb`.
     fn pixel(&mut self) -> Option<[u8; 4]> {
-        let p = self.data.get(self.at..self.at + 3)?;
-        self.at += 3;
-        Some([p[0], p[1], p[2], 255])
+        let size = self.quality.compact_size();
+        let p = self.data.get(self.at..self.at + size)?;
+        self.at += size;
+        Some(self.quality.to_bgra(p))
     }
 
     fn palette(&mut self, n: usize) -> Option<Vec<[u8; 4]>> {
@@ -82,9 +93,13 @@ impl Reader<'_> {
     }
 }
 
-fn tiles(data: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
+fn tiles(data: &[u8], quality: Quality, w: usize, h: usize) -> Option<Vec<u8>> {
     let mut out = vec![0u8; w * h * 4];
-    let mut r = Reader { data, at: 0 };
+    let mut r = Reader {
+        data,
+        at: 0,
+        quality,
+    };
     for ty in (0..h).step_by(64) {
         for tx in (0..w).step_by(64) {
             let (tw, th) = (64.min(w - tx), 64.min(h - ty));
@@ -191,7 +206,7 @@ mod tests {
         let plain_rle = vec![128, 0, 0, 255, 2, 255, 0, 0, 0];
         let palette_rle = vec![130, 0, 0, 255, 255, 0, 0, 128 | 1, 1, 0];
         let chunks = stream(&[solid, raw, packed, plain_rle, palette_rle]);
-        let mut z = Zrle::new();
+        let mut z = Zrle::new(Quality::Full);
         assert_eq!(pixels(&z.decode(&chunks[0], 2, 2).unwrap()), [RED; 4]);
         assert_eq!(
             pixels(&z.decode(&chunks[1], 3, 1).unwrap()),
@@ -212,10 +227,18 @@ mod tests {
     }
 
     #[test]
+    fn fast_tiles_hold_16_bit_pixels() {
+        // RGB565, little endian: pure red, then white, as a 2x1 raw tile.
+        let chunks = stream(&[vec![0, 0x00, 0xf8, 0xff, 0xff]]);
+        let out = pixels(&Zrle::new(Quality::Fast).decode(&chunks[0], 2, 1).unwrap());
+        assert_eq!(out, [RED, [255; 4]]);
+    }
+
+    #[test]
     fn tiles_are_placed_in_the_rectangle() {
         // 65x1: a full 64 wide tile of red, then a 1x1 tile of blue.
         let chunks = stream(&[vec![1, 0, 0, 255, 1, 255, 0, 0]]);
-        let out = pixels(&Zrle::new().decode(&chunks[0], 65, 1).unwrap());
+        let out = pixels(&Zrle::new(Quality::Full).decode(&chunks[0], 65, 1).unwrap());
         assert_eq!(out.len(), 65);
         assert_eq!(out[63], RED);
         assert_eq!(out[64], BLUE);
@@ -224,9 +247,9 @@ mod tests {
     #[test]
     fn damaged_data_is_an_error() {
         let chunks = stream(&[vec![0, 1, 2]]);
-        assert!(Zrle::new().decode(&chunks[0], 2, 2).is_err());
+        assert!(Zrle::new(Quality::Full).decode(&chunks[0], 2, 2).is_err());
         let chunks = stream(&[vec![77]]);
-        assert!(Zrle::new().decode(&chunks[0], 1, 1).is_err());
-        assert!(Zrle::new().decode(b"not zlib", 1, 1).is_err());
+        assert!(Zrle::new(Quality::Full).decode(&chunks[0], 1, 1).is_err());
+        assert!(Zrle::new(Quality::Full).decode(b"not zlib", 1, 1).is_err());
     }
 }

@@ -1,4 +1,4 @@
-# Test SSH servers. Run docker/gen-keys.sh first.
+# Test SSH servers, and one with xrdp. Run docker/gen-keys.sh first.
 services:
   ssh-password:
     build: .
@@ -18,3 +18,8 @@ services:
     container_name: wiz-ftp
     environment: { MODE: ftp }
     ports: ["127.0.0.1:2224:22", "127.0.0.1:21:21"]
+  rdp:
+    build: .
+    container_name: wiz-rdp
+    environment: { MODE: rdp }
+    ports: ["127.0.0.1:2225:22", "127.0.0.1:3389:3389"]

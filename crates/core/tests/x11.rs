@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixListener;
-use wiz_core::config::{AuthMethod, Host};
+use wiz_core::config::{AuthMethod, Host, Protocol};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::Secret;
 use wiz_core::session::{Connection, Credentials};
@@ -75,6 +75,8 @@ async fn x11_reaches_the_local_server_with_the_real_cookie_only_when_asked() {
             forward_agent: false,
             forward_x11,
             forwards: Vec::new(),
+            protocol: Protocol::Ssh,
+            domain: None,
             auth: AuthMethod::Password,
         };
         let c = Connection::connect(

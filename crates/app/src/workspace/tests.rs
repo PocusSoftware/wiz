@@ -158,6 +158,8 @@ fn test_host(user: &str) -> Host {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Password,
     }
 }
@@ -1327,6 +1329,7 @@ fn host_key_question_takes_focus(cx: &mut TestAppContext) {
         r.trust_tx
             .send(TrustRequest {
                 attempt: 0,
+                proof: Proof::HostKey,
                 host: "127.0.0.1".into(),
                 port: 2222,
                 fingerprint: "SHA256:x".into(),
@@ -1343,6 +1346,31 @@ fn host_key_question_takes_focus(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(answer.try_recv(), Ok(false));
     assert!(root.read_with(cx, |r, _| r.trust.is_empty()));
+}
+
+#[test]
+fn the_trust_question_names_a_certificate_and_the_host() {
+    use super::overlays::trust_title;
+    let (reply, _answer) = std::sync::mpsc::sync_channel(1);
+    let mut req = TrustRequest {
+        attempt: 0,
+        proof: Proof::Certificate,
+        host: "10.0.0.5".into(),
+        port: 3389,
+        fingerprint: "SHA256:x".into(),
+        previous: Some("SHA256:y".into()),
+        reply,
+    };
+    let name = "windows".to_string();
+    assert_eq!(
+        trust_title(Some(&name), &req),
+        format!("Certificate of {} changed", privacy::redact("windows"))
+    );
+    assert_eq!(trust_title(None, &req), "Certificate changed");
+    req.proof = Proof::HostKey;
+    assert_eq!(trust_title(None, &req), "Host key changed");
+    req.previous = None;
+    assert_eq!(trust_title(None, &req), "Trust this host?");
 }
 
 #[gpui::test]
@@ -1526,6 +1554,8 @@ fn files_of_another_host_open_beside_the_shell(cx: &mut TestAppContext) {
     root.update(cx, |r, _| {
         r.cfg.hosts.push(Host {
             port: 2223,
+            protocol: Protocol::Ssh,
+            domain: None,
             auth: AuthMethod::Key { path: key },
             ..test_host("tester")
         })
@@ -2230,4 +2260,133 @@ fn terminal_only_hides_the_bar_while_a_tab_is_open(cx: &mut TestAppContext) {
     assert_eq!(height(cx), px(900. - TITLEBAR_H));
     cx.dispatch_action(OpenSettings);
     assert_eq!(height(cx), px(900.));
+}
+
+#[gpui::test]
+fn a_desktop_in_full_screen_hides_the_bar(cx: &mut TestAppContext) {
+    let _g = setup();
+    // A locked file store answers at once, without a Keychain prompt.
+    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
+    let (root, cx) = open_root(cx);
+    let height = |cx: &mut VisualTestContext| {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        root.read_with(cx, |r, _| r.content_bounds.get().0.size.height)
+    };
+    logs_tab(&root, cx, "a");
+    root.update_in(cx, |r, w, cx| r.open_rdp_tab(&rdp_host(), None, w, cx));
+    assert_eq!(height(cx), px(900. - TITLEBAR_H));
+    cx.dispatch_action(ToggleFullScreen);
+    assert_eq!(height(cx), px(900.));
+    root.update_in(cx, |r, w, cx| r.select_tab(0, w, cx));
+    assert_eq!(height(cx), px(900. - TITLEBAR_H));
+    root.update_in(cx, |r, w, cx| r.select_tab(1, w, cx));
+    cx.dispatch_action(ToggleFullScreen);
+    assert_eq!(height(cx), px(900. - TITLEBAR_H));
+
+    // The tab bar has a full screen button only while a desktop is in front.
+    let button = cx
+        .debug_bounds("full-screen-btn")
+        .expect("no full screen button");
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    assert_eq!(height(cx), px(900.));
+    cx.dispatch_action(ToggleFullScreen);
+    root.update_in(cx, |r, w, cx| r.select_tab(0, w, cx));
+    height(cx);
+    assert!(cx.debug_bounds("full-screen-btn").is_none());
+}
+
+fn rdp_host() -> Host {
+    Host {
+        name: "windows".into(),
+        port: 3389,
+        protocol: Protocol::Rdp,
+        ..test_host("tester")
+    }
+}
+
+#[gpui::test]
+fn an_rdp_host_behind_a_jump_host_connects_only_the_jump_host(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    let jump = Host {
+        auth: AuthMethod::Agent,
+        ..test_host("jumper")
+    };
+    let rdp = Host {
+        jump: Some(jump.account()),
+        ..rdp_host()
+    };
+    root.update_in(cx, |r, w, cx| {
+        r.cfg.hosts = vec![jump.clone(), rdp.clone()];
+        r.open_host(1, Open::Shell, w, cx);
+    });
+    root.read_with(cx, |r, _| {
+        let pending: Vec<_> = r.pending.iter().map(|p| p.account.clone()).collect();
+        assert_eq!(pending, [jump.account()]);
+        assert!(r.tabs.is_empty());
+    });
+
+    // A jump host that is itself an RDP host can't carry it.
+    let bad = Host {
+        jump: Some(rdp.account()),
+        name: "behind".into(),
+        port: 3390,
+        ..rdp_host()
+    };
+    root.update_in(cx, |r, w, cx| {
+        r.cfg.hosts.push(bad.clone());
+        r.open_host(2, Open::Shell, w, cx);
+    });
+    assert!(
+        status(&root, cx).contains("must be an SSH host"),
+        "{}",
+        status(&root, cx)
+    );
+}
+
+#[gpui::test]
+fn an_rdp_host_opens_its_desktop_directly_and_through_a_jump_host(cx: &mut TestAppContext) {
+    let _g = setup();
+    if !docker() {
+        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
+        return;
+    }
+    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
+    secrets::unlock("masterpass1").unwrap();
+    let jump = Host {
+        port: 2225,
+        ..test_host("tester")
+    };
+    let rdp = rdp_host();
+    for h in [&jump, &rdp] {
+        secrets::set(Kind::Password, &h.account(), "hunter2").unwrap();
+    }
+    let tunnelled = Host {
+        name: "tunnelled".into(),
+        jump: Some(jump.account()),
+        ..rdp.clone()
+    };
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, |r, _, _| r.cfg.hosts = vec![jump, rdp, tunnelled]);
+    let shown = |r: &Workspace, cx: &App, ix: usize| {
+        let Some(TabKind::Desktop(v)) = r.tabs.get(ix).map(|t| &t.kind) else {
+            return false;
+        };
+        let v = v.read(cx);
+        assert!(!v.can_stop());
+        v.is_shown()
+    };
+    root.update_in(cx, |r, w, cx| r.open_host(1, Open::Shell, w, cx));
+    wait(cx, &root, "the RDP desktop", |r, cx| shown(r, cx, 0));
+    root.update_in(cx, |r, w, cx| r.open_host(2, Open::Shell, w, cx));
+    wait(cx, &root, "the tunnelled RDP desktop", |r, cx| {
+        shown(r, cx, 1)
+    });
+    assert!(
+        root.read_with(cx, |r, _| r.tabs[1].label.contains("tunnelled")),
+        "the desktop went to the wrong tab"
+    );
+    let known = std::fs::read_to_string(CertVerifier::default_path().unwrap()).unwrap();
+    assert_eq!(known.lines().count(), 1, "{known}");
 }

@@ -83,36 +83,31 @@ impl Workspace {
                         .bg(c(palette().elevated))
                         .border_1()
                         .border_color(c(palette().border))
-                        .child(
-                            div().text_sm().child(
-                                // Name the saved host: with hiding on, addresses alone all look alike.
-                                match (
-                                    self.pending
+                        .child(div().text_sm().child(trust_title(
+                            // Name the saved host: with hiding on, addresses alone all look alike.
+                            self.pending
+                                .iter()
+                                .find(|p| p.host == req.host && p.port == req.port)
+                                .map(|p| &p.name)
+                                .or_else(|| {
+                                    self.cfg
+                                        .hosts
                                         .iter()
-                                        .find(|p| p.host == req.host && p.port == req.port),
-                                    req.previous.is_some(),
-                                ) {
-                                    (Some(p), false) => {
-                                        format!("Trust {}?", privacy::redact(&p.name))
-                                    }
-                                    (Some(p), true) => {
-                                        format!("Host key of {} changed", privacy::redact(&p.name))
-                                    }
-                                    (None, false) => "Trust this host?".to_string(),
-                                    (None, true) => "Host key changed".to_string(),
-                                },
-                            ),
-                        )
+                                        .find(|h| h.host == req.host && h.port == req.port)
+                                        .map(|h| &h.name)
+                                }),
+                            req,
+                        )))
                         .child(
                             div().child(
                                 privacy::redact(&format!(
                                     "{}:{} {}",
                                     req.host,
                                     privacy::port(req.port),
-                                    if req.previous.is_some() {
-                                        "presented a different key than before. This can be a reinstalled server, or someone intercepting the connection."
-                                    } else {
-                                        "has not been seen before."
+                                    match (req.previous.is_some(), req.proof) {
+                                        (true, Proof::HostKey) => "presented a different key than before. This can be a reinstalled server, or someone intercepting the connection.",
+                                        (true, Proof::Certificate) => "presented a different certificate than before. This can be a renewed certificate, or someone intercepting the connection.",
+                                        (false, _) => "has not been seen before.",
                                     }
                                 ))
                                 .into_owned(),
@@ -131,7 +126,14 @@ impl Workspace {
                             let (no, yes) = if req.previous.is_some() {
                                 (
                                     primary_button("trust-no", "Cancel").on_click(no),
-                                    button("trust-yes", "Replace key and connect").on_click(yes),
+                                    button(
+                                        "trust-yes",
+                                        match req.proof {
+                                            Proof::HostKey => "Replace key and connect",
+                                            Proof::Certificate => "Replace certificate and connect",
+                                        },
+                                    )
+                                    .on_click(yes),
                                 )
                             } else {
                                 (
@@ -435,6 +437,20 @@ impl Workspace {
             );
         }
         open
+    }
+}
+
+/// The host key question's title, naming the saved host `name` when there is one.
+pub(super) fn trust_title(name: Option<&String>, req: &TrustRequest) -> String {
+    let what = match req.proof {
+        Proof::HostKey => "Host key",
+        Proof::Certificate => "Certificate",
+    };
+    match (name, req.previous.is_some()) {
+        (Some(n), false) => format!("Trust {}?", privacy::redact(n)),
+        (Some(n), true) => format!("{what} of {} changed", privacy::redact(n)),
+        (None, false) => "Trust this host?".to_string(),
+        (None, true) => format!("{what} changed"),
     }
 }
 

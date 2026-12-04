@@ -29,6 +29,7 @@ mod agent_login {
     use russh::{AgentAuthError, Signer};
 
     use super::*;
+    use crate::config::Protocol;
     use crate::hostkey::TrustPrompt;
 
     struct TrustAll;
@@ -176,6 +177,8 @@ mod agent_login {
             forward_agent,
             forward_x11: false,
             forwards: Vec::new(),
+            protocol: Protocol::Ssh,
+            domain: None,
             auth: AuthMethod::Agent,
         }
     }

@@ -5,7 +5,7 @@ mod ssh_config;
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{AuthMethod, Host, parse_target};
+use crate::config::{AuthMethod, Host, Protocol, parse_target};
 use crate::secrets::{Kind, Secret};
 use crate::{Error, Result};
 
@@ -86,6 +86,8 @@ fn host(name: &str, address: &str, port: u16, user: &str, auth: AuthMethod) -> H
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth,
     }
 }

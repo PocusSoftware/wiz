@@ -296,6 +296,16 @@ impl Workspace {
         self.page == Page::Tab && !self.tabs.is_empty() && crate::prefs::get().hide_chrome()
     }
 
+    /// A remote desktop in a full screen window hides the tab bar too, so it fills the screen.
+    pub(super) fn desktop_fills_screen(&self, window: &Window) -> bool {
+        self.page == Page::Tab
+            && window.is_fullscreen()
+            && matches!(
+                self.tabs.get(self.active).map(|t| &t.kind),
+                Some(TabKind::Desktop(_))
+            )
+    }
+
     /// The tab strip doubles as the title bar: empty space drags the window.
     pub(super) fn tab_bar(&self, window_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let prefs = crate::prefs::get();
@@ -633,6 +643,27 @@ impl Workspace {
                 .on_click(cx.listener(|t, ev: &ClickEvent, w, cx| {
                     t.open_split_menu(Some(ev.position()), w, cx)
                 }))
+                .into_any_element(),
+            );
+        }
+        if self.page == Page::Tab
+            && matches!(
+                self.tabs.get(self.active).map(|t| &t.kind),
+                Some(TabKind::Desktop(_))
+            )
+        {
+            session.push(
+                icon_button(
+                    "full-screen-btn",
+                    "maximize",
+                    format!(
+                        "Full screen ({})",
+                        crate::platform::format_keys(crate::platform::FULL_SCREEN_KEYS)
+                    ),
+                    palette().muted,
+                )
+                .debug_selector(|| "full-screen-btn".into())
+                .on_click(cx.listener(|_, _, w, _| w.toggle_fullscreen()))
                 .into_any_element(),
             );
         }

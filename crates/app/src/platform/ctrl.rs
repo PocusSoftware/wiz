@@ -5,12 +5,17 @@ use std::collections::HashSet;
 
 use gpui::{App, Entity, KeyBinding, Modifiers, TextSystem, Window};
 
-use crate::workspace::{NextTab, PrevTab, ResetZoom, SelectTab, Workspace, ZoomIn, ZoomOut};
+use crate::workspace::{
+    NextTab, PrevTab, ResetZoom, SelectTab, ToggleFullScreen, Workspace, ZoomIn, ZoomOut,
+};
 
 /// Modifiers a shortcut must hold, for settings text.
 pub const MODIFIER_HINT: &str = "Ctrl or Alt";
 
 pub const ZOOM_KEYS: &str = "Ctrl+= and Ctrl+- change it, Ctrl+0 resets it.";
+
+/// Full screen, which a remote desktop fills on its own: the key to leave it then.
+pub const FULL_SCREEN_KEYS: &str = "f11";
 
 /// Ctrl+1 to Ctrl+9, which pick a tab. Literals because gpui only builds bindings from `&'static str`.
 const DIGITS: [&str; 9] = [
@@ -28,6 +33,7 @@ pub fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-+", ZoomIn, None),
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-0", ResetZoom, None),
+        KeyBinding::new(FULL_SCREEN_KEYS, ToggleFullScreen, None),
     ];
     keys.extend(
         DIGITS
@@ -42,7 +48,13 @@ pub fn fixed_bindings() -> Vec<KeyBinding> {
 pub fn is_fixed(keys: &str) -> bool {
     matches!(
         keys,
-        "ctrl-tab" | "ctrl-shift-tab" | "ctrl-=" | "ctrl-+" | "ctrl--" | "ctrl-0"
+        "ctrl-tab"
+            | "ctrl-shift-tab"
+            | "ctrl-="
+            | "ctrl-+"
+            | "ctrl--"
+            | "ctrl-0"
+            | FULL_SCREEN_KEYS
     ) || DIGITS.contains(&keys)
 }
 
@@ -104,6 +116,11 @@ pub fn terminal_shortcut(variant: bool, key: &str) -> String {
 /// is held, Alt picking the variant (previous match, type password).
 pub fn terminal_chord(m: Modifiers) -> Option<bool> {
     (m.control && m.shift).then_some(m.alt)
+}
+
+/// Ctrl is the shortcut key here as on Windows: shortcuts reach a remote desktop as they are.
+pub fn remote_shortcut(_: Modifiers, _: &str) -> Option<Vec<&'static str>> {
+    None
 }
 
 /// Ctrl-click opens a link in the terminal.

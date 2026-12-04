@@ -1,5 +1,5 @@
 FROM alpine:3.22
-RUN apk add --no-cache openssh sudo bash docker-cli shadow rsync vsftpd xauth xdpyinfo tigervnc openbox xterm \
+RUN apk add --no-cache openssh sudo bash docker-cli shadow rsync vsftpd xauth xdpyinfo tigervnc openbox xterm xrdp xorgxrdp xorg-server xsetroot xclip font-dejavu openssl \
  && ssh-keygen -A \
  && adduser -D -s /bin/bash tester \
  && echo 'tester:hunter2' | chpasswd \

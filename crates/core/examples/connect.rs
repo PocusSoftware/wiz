@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use wiz_core::config::{AuthMethod, Host};
+use wiz_core::config::{AuthMethod, Host, Protocol};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::Secret;
 use wiz_core::session::{Connection, Credentials, ShellEvent, ShellInput};
@@ -85,6 +85,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Password,
     };
     let creds = match creds {

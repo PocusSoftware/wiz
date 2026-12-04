@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core", "crates/app"]
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
@@ -57,3 +58,13 @@ lto = false
 codegen-units = 16
 incremental = true
 strip = false
+
+# IronRDP's picky, sspi and winscard pin pre-releases of rsa and pkcs1 that clash with the
+# final ones russh uses. These forks are the published picky 7.0.0-rc.26, sspi 0.23.0 and
+# winscard 0.4.0 with the pins loosened, picky's `generate_rsa` fixed and deprecated rsa
+# names aliased, as upstream picky did in 9816dc5. Drop them once picky, sspi and IronRDP
+# release with the final rsa (Devolutions/sspi-rs#662).
+[patch.crates-io]
+picky = { git = "https://github.com/Entytaiment25/picky-rs", rev = "d8cb96ccc92605e2c993106dd290f6f9c62b1f2c", version = "=7.0.0-rc.26" }
+sspi = { git = "https://github.com/Entytaiment25/sspi-rs", rev = "259780f1da704adc08fa27c959b3de25f072a804" }
+winscard = { git = "https://github.com/Entytaiment25/sspi-rs", rev = "259780f1da704adc08fa27c959b3de25f072a804" }

@@ -1,4 +1,4 @@
-//! What opens on a connection: shells (tabs or split panes), files and Docker tabs.
+//! What opens on a connection: shells (tabs or split panes), files, Docker and desktop tabs.
 
 use super::*;
 
@@ -182,9 +182,60 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.new(|cx| DesktopView::new(conn, window, cx));
+        let view = cx.new(|cx| DesktopView::new(DesktopSource::Xvnc(conn), window, cx));
         self.push_tab(
             format!("{} · VNC", host.name),
+            TabKind::Desktop(view),
+            Some(host.account()),
+            window,
+            cx,
+        );
+    }
+
+    /// Open the desktop of RDP host `host`, through an SSH connection to its last jump host
+    /// when it has one.
+    pub(super) fn open_rdp(&mut self, host: Host, window: &mut Window, cx: &mut Context<Self>) {
+        if !secrets::ready() {
+            self.with_secrets(move |this, w, cx| this.open_rdp(host, w, cx), window, cx);
+            return;
+        }
+        match self.cfg.jump_chain(&host) {
+            Ok(chain) => match chain.last() {
+                Some(jump) => {
+                    self.connect(jump.clone(), None, Open::Rdp(Box::new(host)), window, cx)
+                }
+                None => self.open_rdp_tab(&host, None, window, cx),
+            },
+            Err(e) => self.set_status(format!("{}: {e}", host.name), true),
+        }
+    }
+
+    pub(super) fn open_rdp_tab(
+        &mut self,
+        host: &Host,
+        via: Option<Arc<Connection>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let attempt = self.next_pending;
+        self.next_pending += 1;
+        let certs = CertVerifier {
+            path: CertVerifier::default_path().unwrap_or_else(|_| PathBuf::from("rdp_known_hosts")),
+            prompt: Arc::new(GuiPrompt {
+                attempt,
+                proof: Proof::Certificate,
+                tx: self.trust_tx.clone(),
+                prompting: Arc::default(),
+            }),
+        };
+        let source = DesktopSource::Rdp {
+            host: Box::new(host.clone()),
+            via,
+            certs,
+        };
+        let view = cx.new(|cx| DesktopView::new(source, window, cx));
+        self.push_tab(
+            format!("{} · RDP", host.name),
             TabKind::Desktop(view),
             Some(host.account()),
             window,
@@ -231,6 +282,7 @@ impl Workspace {
             .cfg
             .hosts
             .iter()
+            .filter(|h| h.protocol == Protocol::Ssh)
             .map(|h| (h.account(), h.name.clone()))
             .collect();
         cx.spawn_in(window, async move |this, cx| {

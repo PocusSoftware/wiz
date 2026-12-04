@@ -45,6 +45,12 @@ pub enum Error {
         port: u16,
         fingerprint: String,
     },
+    #[error("certificate of {host}:{port} not trusted ({fingerprint})")]
+    CertificateRejected {
+        host: String,
+        port: u16,
+        fingerprint: String,
+    },
     #[error("sftp: {0}")]
     Sftp(String),
     #[error(

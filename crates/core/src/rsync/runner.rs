@@ -355,7 +355,7 @@ mod tests {
             eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
             return;
         }
-        use crate::config::{AuthMethod, Host};
+        use crate::config::{AuthMethod, Host, Protocol};
         use crate::hostkey::{HostKeyVerifier, TrustPrompt};
         use crate::secrets::Secret;
         use crate::session::Credentials;
@@ -390,6 +390,8 @@ mod tests {
             forward_agent: false,
             forward_x11: false,
             forwards: Vec::new(),
+            protocol: Protocol::Ssh,
+            domain: None,
             auth: AuthMethod::Password,
         };
         let verifier = HostKeyVerifier {

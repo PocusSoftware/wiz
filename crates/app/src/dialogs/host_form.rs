@@ -3,6 +3,7 @@
 
 mod folder;
 mod logo;
+mod ssh;
 #[cfg(test)]
 mod tests;
 
@@ -10,14 +11,12 @@ use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     PathPromptOptions, Render, SharedString, Window, div, prelude::*, px,
 };
-use wiz_core::config::{AuthMethod, Config, Forward, Host};
+use wiz_core::config::{AuthMethod, Config, Forward, Host, Protocol};
 use wiz_core::secrets::{self, Kind};
 
 use crate::theme::*;
 use crate::widgets::input::{Hide, InputEvent, TextInput};
-use crate::widgets::{
-    button, checkbox, close_button, dialog, dialog_header, label, primary_button,
-};
+use crate::widgets::{button, close_button, dialog, dialog_header, label, primary_button};
 
 /// How the host logs in, as picked in the form.
 #[derive(Clone, Copy, PartialEq)]
@@ -52,12 +51,15 @@ pub struct HostForm {
     /// Existing folder names, so "prod" joins an existing "Prod" instead of making a twin.
     groups: Vec<String>,
     folders_open: bool,
+    protocol: Protocol,
     name: Entity<TextInput>,
     group: Entity<TextInput>,
     tags: Entity<TextInput>,
     host: Entity<TextInput>,
     port: Entity<TextInput>,
     user: Entity<TextInput>,
+    /// The Windows domain of an RDP host's user.
+    domain: Entity<TextInput>,
     /// Name of the saved host to connect through.
     jump: Entity<TextInput>,
     /// Typed into the shell after connecting.
@@ -92,6 +94,7 @@ impl HostForm {
         let host = cx.new(|cx| TextInput::new("example.com or 10.0.0.5", false, cx));
         let port = cx.new(|cx| TextInput::new("22", false, cx));
         let user = cx.new(|cx| TextInput::new("root", false, cx));
+        let domain = cx.new(|cx| TextInput::new("Optional, e.g. CORP", false, cx));
         let jump = cx.new(|cx| TextInput::new("Optional, name of a saved host", false, cx));
         let startup =
             cx.new(|cx| TextInput::new("Optional, e.g. cd /srv && tmux attach", false, cx));
@@ -100,6 +103,7 @@ impl HostForm {
         // Host, user and port are bullets unless the field is being edited.
         name.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
         group.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
+        domain.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
         startup.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
         forwards.update(cx, |t, _| t.set_hide_mode(Hide::Redact));
         host.update(cx, |t, _| t.set_hide_mode(Hide::Full));
@@ -117,6 +121,7 @@ impl HostForm {
         cx.subscribe(&logo_search, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         let mut mode = Mode::Password;
+        let mut protocol = Protocol::Ssh;
         let mut forward_agent = false;
         let mut forward_x11 = false;
         let (index, old, copy_of, shown) = match start {
@@ -143,6 +148,10 @@ impl HostForm {
             host.update(cx, |t, _| t.set_value(&h.host));
             port.update(cx, |t, _| t.set_value(&h.port.to_string()));
             user.update(cx, |t, _| t.set_value(&h.user));
+            domain.update(cx, |t, _| {
+                t.set_value(h.domain.as_deref().unwrap_or_default())
+            });
+            protocol = h.protocol;
             startup.update(cx, |t, _| {
                 t.set_value(h.startup.as_deref().unwrap_or_default())
             });
@@ -169,12 +178,14 @@ impl HostForm {
             others,
             groups: folder::folder_names(groups),
             folders_open: false,
+            protocol,
             name,
             group,
             tags,
             host,
             port,
             user,
+            domain,
             jump,
             startup,
             forwards,
@@ -209,21 +220,36 @@ impl HostForm {
         }
     }
 
+    /// Switch the form to `protocol`, moving the port along when it was the old default.
+    fn set_protocol(&mut self, protocol: Protocol, cx: &mut Context<Self>) {
+        let port = self.port.read(cx).value().trim().to_string();
+        if port.is_empty() || port == default_port(self.protocol).to_string() {
+            self.port
+                .update(cx, |t, _| t.set_value(&default_port(protocol).to_string()));
+        }
+        self.protocol = protocol;
+        self.error = None;
+        cx.notify();
+    }
+
     fn try_save(&mut self, cx: &mut Context<Self>) -> Result<Host, String> {
         let get = |e: &Entity<TextInput>| e.read(cx).value().trim().to_string();
+        let ssh = self.protocol == Protocol::Ssh;
+        // An RDP host always logs in with a password.
+        let mode = if ssh { self.mode } else { Mode::Password };
         let host = get(&self.host);
         // Accept a pasted bracketed IPv6 address ([::1]).
         let host = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
             Some(inner) => inner.to_string(),
             None => host,
         };
-        // Like the placeholder says: an empty user is root.
+        // Like the placeholder says: an empty user is root (on SSH; Windows has no root).
         let user = Some(get(&self.user))
-            .filter(|u| !u.is_empty())
+            .filter(|u| !u.is_empty() || !ssh)
             .unwrap_or_else(|| "root".into());
         let port_s = get(&self.port);
         let port: u16 = if port_s.is_empty() {
-            22
+            default_port(self.protocol)
         } else {
             port_s.parse().map_err(|_| "Port must be 1-65535.")?
         };
@@ -261,8 +287,12 @@ impl HostForm {
                 }
             }
         };
-        let forwards = Forward::parse_list(&get(&self.forwards))?;
-        let auth = match self.mode {
+        let forwards = if ssh {
+            Forward::parse_list(&get(&self.forwards))?
+        } else {
+            Vec::new()
+        };
+        let auth = match mode {
             Mode::Password => AuthMethod::Password,
             Mode::Key => {
                 let p = get(&self.key_path);
@@ -294,10 +324,12 @@ impl HostForm {
             os,
             logo: self.logo.map(Into::into),
             tags,
-            startup: Some(get(&self.startup)).filter(|s| !s.is_empty()),
-            forward_agent: self.forward_agent,
-            forward_x11: self.forward_x11,
+            startup: Some(get(&self.startup)).filter(|s| ssh && !s.is_empty()),
+            forward_agent: ssh && self.forward_agent,
+            forward_x11: ssh && self.forward_x11,
             forwards,
+            protocol: self.protocol,
+            domain: Some(get(&self.domain)).filter(|d| !ssh && !d.is_empty()),
             auth,
         };
         new.validate()?;
@@ -340,7 +372,7 @@ impl HostForm {
                 }
             }
         }
-        match self.mode {
+        match mode {
             Mode::Key => {
                 secrets::delete(Kind::Password, &acct).map_err(|e| e.to_string())?;
                 if !pass.is_empty() {
@@ -400,6 +432,21 @@ impl Focusable for HostForm {
     }
 }
 
+/// The port a new host of `protocol` listens on.
+fn default_port(protocol: Protocol) -> u16 {
+    match protocol {
+        Protocol::Ssh => 22,
+        Protocol::Rdp => 3389,
+    }
+}
+
+/// One button of a row where one is picked.
+fn choice(id: &'static str, text: &str, picked: bool) -> gpui::Stateful<gpui::Div> {
+    button(id, text)
+        .tab_index(1)
+        .when(picked, |b| b.bg(c(accent())).text_color(c(on_accent())))
+}
+
 fn field(name: &str, input: &Entity<TextInput>) -> gpui::Div {
     div()
         .flex()
@@ -411,15 +458,10 @@ fn field(name: &str, input: &Entity<TextInput>) -> gpui::Div {
 
 impl Render for HostForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mode = self.mode;
-        let tab = |id: &'static str, text: &str, to: Mode| {
-            button(id, text)
-                .tab_index(1)
-                .when(mode == to, |b| b.bg(c(accent())).text_color(c(on_accent())))
-                .on_click(cx.listener(move |t, _: &ClickEvent, _, cx| {
-                    t.mode = to;
-                    cx.notify();
-                }))
+        let protocol = self.protocol;
+        let kind = |id: &'static str, text: &str, to: Protocol| {
+            choice(id, text, protocol == to)
+                .on_click(cx.listener(move |t, _: &ClickEvent, _, cx| t.set_protocol(to, cx)))
         };
         div()
             .id("host-form")
@@ -455,6 +497,13 @@ impl Render for HostForm {
             .child(
                 div()
                     .flex()
+                    .gap_1()
+                    .child(kind("proto-ssh", "SSH", Protocol::Ssh))
+                    .child(kind("proto-rdp", "Remote desktop (RDP)", Protocol::Rdp)),
+            )
+            .child(
+                div()
+                    .flex()
                     .gap_2()
                     .child(field("Name", &self.name).flex_1().min_w_0())
                     .child(self.folder_field(cx).flex_1().min_w_0()),
@@ -474,82 +523,15 @@ impl Render for HostForm {
                     .child(field("User", &self.user).flex_1().min_w_0())
                     .child(field("Jump host", &self.jump).flex_1().min_w_0()),
             )
-            .child(field("Startup command", &self.startup))
-            .child(field("Port forwarding", &self.forwards))
-            .child(
-                checkbox("forward-agent", self.forward_agent, "Forward SSH agent").on_click(
-                    cx.listener(|t, _, _, cx| {
-                        t.forward_agent = !t.forward_agent;
-                        cx.notify();
-                    }),
-                ),
-            )
-            .when(self.forward_agent, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(c(palette().muted))
-                        .child("Programs on the server can use your keys while connected."),
-                )
+            .when(protocol == Protocol::Rdp, |d| {
+                d.child(field("Domain", &self.domain))
+                    .child(self.logo_field(cx))
+                    .child(field(
+                        &format!("Password (stored in the {})", secrets::store().label()),
+                        &self.password,
+                    ))
             })
-            .child(
-                checkbox("forward-x11", self.forward_x11, "Forward X11").on_click(cx.listener(
-                    |t, _, _, cx| {
-                        t.forward_x11 = !t.forward_x11;
-                        cx.notify();
-                    },
-                )),
-            )
-            .when(self.forward_x11, |d| {
-                d.child(div().text_xs().text_color(c(palette().muted)).child(
-                    "Graphical programs on the server open here. Needs an X server on \
-                         this computer, like XQuartz or VcXsrv.",
-                ))
-            })
-            .child(self.logo_field(cx))
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(tab("auth-pw", "Password", Mode::Password))
-                    .child(tab("auth-key", "SSH key", Mode::Key))
-                    .child(tab("auth-agent", "SSH agent", Mode::Agent)),
-            )
-            .when(mode == Mode::Password, |d| {
-                d.child(field(
-                    &format!("Password (stored in the {})", secrets::store().label()),
-                    &self.password,
-                ))
-            })
-            .when(mode == Mode::Agent, |d| {
-                d.child(div().text_xs().text_color(c(palette().muted)).child(
-                    "Logs in with the keys in your SSH agent (1Password, \
-                 Secretive, ssh-add). Set another agent under Settings, \
-                 Passwords.",
-                ))
-            })
-            .when(mode == Mode::Key, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .items_end()
-                        .child(field("Private key", &self.key_path).flex_1().min_w_0())
-                        .child(
-                            button("browse", "Browse")
-                                .flex_shrink_0()
-                                .tab_index(1)
-                                .on_click(cx.listener(|t, _, _, cx| t.browse(cx))),
-                        ),
-                )
-                .child(field(
-                    &format!(
-                        "Key passphrase (stored in the {})",
-                        secrets::store().label()
-                    ),
-                    &self.passphrase,
-                ))
-            })
+            .when(protocol == Protocol::Ssh, |d| d.child(self.ssh_fields(cx)))
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().text_xs().text_color(c(palette().red)).child(e))
             })

@@ -98,6 +98,8 @@ pub struct Settings {
     pub show_quick_connect_button: Option<bool>,
     pub show_privacy_button: Option<bool>,
     pub hide_chrome: Option<bool>,
+    /// Remote desktops ask for fewer colors and less eye candy (`desktop::Quality::Fast`).
+    pub desktop_performance: Option<bool>,
     // Privacy
     pub hide_sensitive: Option<bool>,
     pub mask_hosts: Option<bool>,
@@ -200,6 +202,7 @@ getters! {
     show_quick_connect_button: bool = true;
     show_privacy_button: bool = true;
     hide_chrome: bool = false;
+    desktop_performance: bool = false;
     hide_sensitive: bool = false;
     mask_hosts: bool = true;
     mask_users: bool = true;

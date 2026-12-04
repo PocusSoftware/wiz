@@ -1,7 +1,8 @@
 //! Saved hosts, settings and quick connect targets.
 
 use wiz_core::config::{
-    Appearance, AuthMethod, Config, Contrast, Host, Settings, WindowControls, parse_target,
+    Appearance, AuthMethod, Config, Contrast, Host, Protocol, Settings, WindowControls,
+    parse_target,
 };
 
 #[test]
@@ -115,6 +116,8 @@ fn roundtrip() {
                 forward_agent: true,
                 forward_x11: false,
                 forwards: wiz_core::config::Forward::parse_list("L8080:db:5432, D1080").unwrap(),
+                protocol: Protocol::Ssh,
+                domain: None,
                 auth: AuthMethod::Password,
             },
             Host {
@@ -132,6 +135,8 @@ fn roundtrip() {
                 forward_agent: false,
                 forward_x11: false,
                 forwards: Vec::new(),
+                protocol: Protocol::Ssh,
+                domain: None,
                 auth: AuthMethod::Key { path: "/k".into() },
             },
         ],
@@ -166,6 +171,108 @@ fn old_files_without_group_or_pin_still_load() {
     assert_eq!(cfg.hosts[0].port, 22);
     assert_eq!(cfg.hosts[0].jump, None);
     assert_eq!(cfg.hosts[0].startup, None);
+    assert_eq!(cfg.hosts[0].protocol, Protocol::Ssh);
+    assert_eq!(cfg.hosts[0].domain, None);
+    // Nothing new is written for an SSH host either.
+    let saved = toml::to_string_pretty(&cfg).unwrap();
+    assert!(
+        !saved.contains("protocol") && !saved.contains("domain"),
+        "{saved}"
+    );
+}
+
+fn rdp_host(user: &str, domain: Option<&str>) -> Host {
+    Host {
+        name: "desk".into(),
+        host: "win.example".into(),
+        port: 3389,
+        user: user.into(),
+        group: None,
+        pinned: false,
+        jump: None,
+        os: None,
+        logo: None,
+        tags: Vec::new(),
+        startup: None,
+        forward_agent: false,
+        forward_x11: false,
+        forwards: Vec::new(),
+        protocol: Protocol::Rdp,
+        domain: domain.map(Into::into),
+        auth: AuthMethod::Password,
+    }
+}
+
+#[test]
+fn an_rdp_host_roundtrips() {
+    let cfg = Config {
+        hosts: vec![rdp_host("Jane Doe", Some("CORP"))],
+    };
+    let saved = toml::to_string_pretty(&cfg).unwrap();
+    assert!(saved.contains("protocol = \"rdp\""), "{saved}");
+    assert!(saved.contains("domain = \"CORP\""), "{saved}");
+    let back: Config = toml::from_str(&saved).unwrap();
+    assert_eq!(back.hosts, cfg.hosts);
+}
+
+#[test]
+fn rdp_hosts_validate_windows_names_and_only_rdp_fields() {
+    for ok in [
+        "Jane Doe",
+        "jane@outlook.com",
+        "CORP\\jane",
+        "administrator",
+    ] {
+        assert!(rdp_host(ok, None).validate().is_ok(), "{ok}");
+    }
+    for bad in [" jane", "jane ", "ja\nne", &"x".repeat(257)] {
+        assert!(rdp_host(bad, None).validate().is_err(), "{bad:?}");
+    }
+    assert!(
+        rdp_host("jane", Some("corp.example.com"))
+            .validate()
+            .is_ok()
+    );
+    for bad in ["", "CO RP", "corp\\x", "corp/x"] {
+        assert!(rdp_host("jane", Some(bad)).validate().is_err(), "{bad:?}");
+    }
+    let with = |f: fn(&mut Host)| {
+        let mut h = rdp_host("jane", None);
+        f(&mut h);
+        h.validate()
+    };
+    assert!(with(|h| h.auth = AuthMethod::Agent).is_err());
+    assert!(with(|h| h.forward_agent = true).is_err());
+    assert!(with(|h| h.forward_x11 = true).is_err());
+    assert!(with(|h| h.startup = Some("ls".into())).is_err());
+    assert!(
+        with(|h| h.forwards = wiz_core::config::Forward::parse_list("D1080").unwrap()).is_err()
+    );
+    assert!(with(|h| h.port = 0).is_err());
+    // A domain on an SSH host means nothing there.
+    assert!(
+        with(|h| {
+            h.protocol = Protocol::Ssh;
+            h.user = "jane".into();
+            h.domain = Some("CORP".into());
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn an_rdp_host_goes_through_ssh_jump_hosts_but_is_never_one() {
+    let mut bastion = rdp_host("u", None);
+    (bastion.name, bastion.host, bastion.port, bastion.protocol) =
+        ("bastion".into(), "bastion".into(), 22, Protocol::Ssh);
+    let mut desk = rdp_host("jane", None);
+    desk.jump = Some(bastion.account());
+    let mut cfg = Config {
+        hosts: vec![bastion.clone(), desk.clone()],
+    };
+    assert_eq!(cfg.jump_chain(&desk).unwrap(), [bastion]);
+    cfg.hosts[0].protocol = Protocol::Rdp;
+    assert!(cfg.jump_chain(&desk).is_err());
 }
 
 #[test]
@@ -185,6 +292,8 @@ fn jump_chains() {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Agent,
     };
     let mut cfg = Config {
@@ -237,6 +346,8 @@ fn validate() {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Password,
     };
     for ok in [

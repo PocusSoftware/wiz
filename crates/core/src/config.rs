@@ -7,7 +7,7 @@ mod snippets;
 mod target;
 
 pub use forward::{Forward, check_unique as check_forwards};
-pub use hosts::{AuthMethod, Config, Host};
+pub use hosts::{AuthMethod, Config, Host, Protocol};
 pub use settings::{
     Appearance, BLUR_DEFAULT, Contrast, DEFAULT_SECRET_FILES, Settings, TINT_DEFAULT,
     WindowControls,

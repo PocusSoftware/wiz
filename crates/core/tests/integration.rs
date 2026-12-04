@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use wiz_core::config::{AuthMethod, Forward, Host};
+use wiz_core::config::{AuthMethod, Forward, Host, Protocol};
 use wiz_core::docker;
 use wiz_core::hostkey::{HostKeyVerifier, RejectUnknown, TrustPrompt};
 use wiz_core::secrets::Secret;
@@ -50,6 +50,8 @@ fn host(port: u16, auth: AuthMethod) -> Host {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth,
     }
 }
@@ -969,7 +971,7 @@ async fn a_signal_ends_the_sessions_command() {
 
 #[tokio::test]
 async fn a_desktop_starts_once_shows_resizes_and_stops() {
-    use wiz_core::desktop::{self, Event, Input};
+    use wiz_core::desktop::{self, Event, Input, Quality};
     gate!();
     let d = tempfile::tempdir().unwrap();
     let c = Connection::connect(
@@ -980,7 +982,29 @@ async fn a_desktop_starts_once_shows_resizes_and_stops() {
     .await
     .unwrap();
     desktop::stop(&c).await.unwrap();
-    let socket = desktop::start(&c, 640, 480).await.unwrap();
+    let xvnc = async || {
+        c.exec("pgrep Xvnc | wc -l")
+            .await
+            .unwrap()
+            .stdout_str()
+            .trim()
+            .to_string()
+    };
+    // A lock left by a start that was cut off holds nothing up.
+    c.exec("mkdir -p ~/.cache/wiz-desktop/lock && echo 999999 >~/.cache/wiz-desktop/lock/pid")
+        .await
+        .unwrap();
+    let begun = std::time::Instant::now();
+    // Two starts at once (two tabs opened together) share one desktop.
+    let (one, two) = tokio::join!(desktop::start(&c, 640, 480), desktop::start(&c, 640, 480));
+    assert!(
+        begun.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        begun.elapsed()
+    );
+    let socket = one.unwrap();
+    assert_eq!(two.unwrap(), socket);
+    assert_eq!(xvnc().await, "1");
     assert!(socket.ends_with("/.cache/wiz-desktop/vnc.sock"), "{socket}");
     // A second start finds the one running.
     assert_eq!(desktop::start(&c, 800, 600).await.unwrap(), socket);
@@ -988,7 +1012,7 @@ async fn a_desktop_starts_once_shows_resizes_and_stops() {
     let tcp = c.exec("netstat -ltn").await.unwrap().stdout_str();
     assert!(!tcp.contains(":59"), "{tcp}");
 
-    let mut desk = desktop::open(&c, &socket).await.unwrap();
+    let mut desk = desktop::open(&c, &socket, Quality::Full).await.unwrap();
     let wait_frame = async |desk: &mut desktop::Desktop| {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -1035,6 +1059,8 @@ async fn a_desktop_starts_once_shows_resizes_and_stops() {
     .expect("not resized");
 
     drop(desk);
+    // One that lost its pid file (as older versions could) is stopped all the same.
+    c.exec("rm ~/.cache/wiz-desktop/pid").await.unwrap();
     desktop::stop(&c).await.unwrap();
     let left = c
         .exec("ls ~/.cache/wiz-desktop; pgrep Xvnc || echo none")
@@ -1045,4 +1071,176 @@ async fn a_desktop_starts_once_shows_resizes_and_stops() {
         !left.contains("vnc.sock") && left.contains("none"),
         "{left}"
     );
+}
+
+#[tokio::test]
+async fn an_rdp_desktop_logs_in_shows_and_asks_about_its_certificate() {
+    use wiz_core::desktop::{self, CertVerifier, Event, Input, Quality};
+    gate!();
+    let d = tempfile::tempdir().unwrap();
+    let password = Secret::new("hunter2").unwrap();
+    let rdp = Host {
+        protocol: Protocol::Rdp,
+        ..host(3389, AuthMethod::Password)
+    };
+    let certs = |prompt: Arc<dyn TrustPrompt>| CertVerifier {
+        path: d.path().join("rdp_known_hosts"),
+        prompt,
+    };
+    let open = async |prompt: Arc<dyn TrustPrompt>| {
+        desktop::connect_rdp(
+            &rdp,
+            None,
+            &password,
+            (800, 600),
+            Quality::Full,
+            certs(prompt),
+        )
+        .await
+    };
+
+    let refused = open(Arc::new(RejectUnknown)).await;
+    assert!(
+        matches!(refused, Err(Error::CertificateRejected { port: 3389, .. })),
+        "{:?}",
+        refused.err()
+    );
+
+    let mut desk = open(Arc::new(TrustAll)).await.unwrap();
+    let drawn = async |desk: &mut desktop::Desktop, what: &str| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match desk.events.recv().await {
+                    Some(Event::Frame | Event::Clipboard(_)) => {}
+                    other => panic!("ended: {other:?}"),
+                }
+                let f = desk.frame.lock().unwrap();
+                assert_eq!((f.width, f.height), (800, 600));
+                // Openbox's root menu, white on the blue background.
+                let white = f.pixels.chunks(4).filter(|p| p[..3] == [255; 3]).count();
+                let blue = f
+                    .pixels
+                    .chunks(4)
+                    .filter(|p| p[..3] == [0x99, 0x66, 0x33])
+                    .count();
+                if what == "desktop" && blue > 0 || what == "menu" && white > 0 {
+                    return;
+                }
+                if what == "no menu" && white == 0 && blue > 0 {
+                    return;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never drawn: {what}"));
+    };
+    drawn(&mut desk, "desktop").await;
+    let send = async |desk: &desktop::Desktop, input: Input| desk.input.send(input).await.unwrap();
+    let right = |buttons| Input::Pointer {
+        x: 400,
+        y: 300,
+        buttons,
+    };
+    send(&desk, right(4)).await;
+    send(&desk, right(0)).await;
+    drawn(&mut desk, "menu").await;
+    for down in [true, false] {
+        send(
+            &desk,
+            Input::Key {
+                keysym: 0xff1b,
+                down,
+            },
+        )
+        .await;
+    }
+    drawn(&mut desk, "no menu").await;
+
+    // The clipboard, both ways, through the session's X clipboard (xrdp's chansrv).
+    let shell = Connection::connect(
+        &host(2225, AuthMethod::Password),
+        &Credentials::Password(password.clone()),
+        verifier(&d, Arc::new(TrustAll)),
+    )
+    .await
+    .unwrap();
+    // The display of the session's X server, which xrdp numbers from :10 up.
+    let x = "export DISPLAY=:$(ps -o args | sed -n 's/^.*Xorg :\\([0-9]*\\) .*$/\\1/p' | head -n1) \
+             XAUTHORITY=$HOME/.Xauthority; xclip -selection clipboard";
+    shell
+        // xclip forks to keep serving the text after this command ends.
+        .exec(&format!(
+            "printf 'from the\\r\\nserver' >/tmp/clip; {x} -i /tmp/clip >/dev/null 2>&1 &"
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match desk.events.recv().await {
+                Some(Event::Clipboard(text)) if text == "from the\nserver" => return,
+                Some(_) => {}
+                None => panic!("ended"),
+            }
+        }
+    })
+    .await
+    .expect("nothing copied");
+
+    send(&desk, Input::Clipboard("from wiz\nline two".into())).await;
+    let mut remote = String::new();
+    for _ in 0..50 {
+        remote = shell.exec(&format!("{x} -o")).await.unwrap().stdout_str();
+        // RDP's clipboard text has Windows line ends, and xrdp passes them on as they are.
+        if remote == "from wiz\r\nline two" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(remote, "from wiz\r\nline two");
+    // A new tab size reaches the server, which changes the desktop to it.
+    send(
+        &desk,
+        Input::Resize {
+            width: 1024,
+            height: 768,
+        },
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if desk.events.recv().await.is_none() {
+                panic!("ended");
+            }
+            let f = desk.frame.lock().unwrap();
+            if (f.width, f.height) == (1024, 768) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("never resized");
+
+    // Remembered now: the next login doesn't ask.
+    drop(desk);
+    open(Arc::new(RejectUnknown)).await.unwrap();
+
+    // Through the server's sshd, the same server is reached as the jump host sees it.
+    let jump = Connection::connect(
+        &host(2225, AuthMethod::Password),
+        &Credentials::Password(password.clone()),
+        verifier(&d, Arc::new(TrustAll)),
+    )
+    .await
+    .unwrap();
+    let mut tunnelled = desktop::connect_rdp(
+        &rdp,
+        Some(&jump),
+        &password,
+        (800, 600),
+        Quality::Fast,
+        certs(Arc::new(RejectUnknown)),
+    )
+    .await
+    .unwrap();
+    drawn(&mut tunnelled, "desktop").await;
 }

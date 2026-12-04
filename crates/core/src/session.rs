@@ -261,11 +261,8 @@ impl Connection {
             None => client::connect(config, (host.host.as_str(), host.port), handler).await?,
             Some(via) => {
                 // The name goes to the jump host as typed, so names only it knows work.
-                let channel = via
-                    .handle
-                    .channel_open_direct_tcpip(host.host.as_str(), host.port.into(), "127.0.0.1", 0)
-                    .await?;
-                client::connect_stream(config, channel.into_stream(), handler).await?
+                let stream = via.open_tcp(&host.host, host.port).await?;
+                client::connect_stream(config, stream, handler).await?
             }
         };
         let ask = auth::Asker {
@@ -314,6 +311,21 @@ impl Connection {
             .disconnect(Disconnect::ByApplication, "", "en")
             .await?;
         Ok(())
+    }
+
+    /// A byte stream to `host`:`port` as the server sees it (`direct-tcpip`). The name goes
+    /// to the server as typed, so names only it knows work.
+    pub async fn open_tcp(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + Sync + 'static>
+    {
+        Ok(self
+            .handle
+            .channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0)
+            .await?
+            .into_stream())
     }
 
     /// A byte stream to the Unix socket at `path` on the server (`direct-streamlocal`).

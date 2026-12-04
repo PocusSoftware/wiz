@@ -5,7 +5,7 @@ use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     Render, SharedString, Window, div, prelude::*,
 };
-use wiz_core::config::{AuthMethod, Host, parse_target};
+use wiz_core::config::{AuthMethod, Host, Protocol, parse_target};
 use wiz_core::secrets::Secret;
 use wiz_core::session::Credentials;
 
@@ -137,6 +137,8 @@ impl QuickConnect {
             forward_agent: false,
             forward_x11: false,
             forwards: Vec::new(),
+            protocol: Protocol::Ssh,
+            domain: None,
             auth,
         };
         host.validate()?;

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use wiz_core::Error;
-use wiz_core::config::{AuthMethod, Host, parse_target};
+use wiz_core::config::{AuthMethod, Host, Protocol, parse_target};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::{self, Kind, Secret, Store};
 use wiz_core::session::{Connection, Credentials};
@@ -42,6 +42,8 @@ fn server() -> Host {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Password,
     }
 }

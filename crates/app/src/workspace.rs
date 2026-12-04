@@ -42,7 +42,8 @@ use gpui::{
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use wiz_core::config::{AuthMethod, Config, Forward, Host};
+use wiz_core::config::{AuthMethod, Config, Forward, Host, Protocol};
+use wiz_core::desktop::CertVerifier;
 use wiz_core::docker::{self, Backend};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::{self, Kind, Secret, Store};
@@ -56,7 +57,7 @@ use crate::dialogs::unlock::{UnlockDialog, UnlockEvent, UnlockMode};
 use crate::privacy;
 use crate::runtime;
 use crate::theme::*;
-use crate::views::desktop::DesktopView;
+use crate::views::desktop::{DesktopView, Source as DesktopSource};
 use crate::views::docker::{DockerEvent, DockerView};
 use crate::views::logs::LogView;
 use crate::views::settings::{SettingsEvent, SettingsView};
@@ -104,9 +105,19 @@ actions!(
 #[action(namespace = app, no_json)]
 pub struct SelectTab(pub usize);
 
+/// What a server proves who it is with.
+#[derive(Clone, Copy, PartialEq)]
+enum Proof {
+    /// An SSH host key.
+    HostKey,
+    /// An RDP server's TLS certificate.
+    Certificate,
+}
+
 struct TrustRequest {
     /// `Pending::id` of the connect asking, so cancelling it closes this question.
     attempt: u64,
+    proof: Proof,
     host: String,
     port: u16,
     fingerprint: String,
@@ -121,6 +132,7 @@ struct TrustRequest {
 /// while the user reads the fingerprint.
 struct GuiPrompt {
     attempt: u64,
+    proof: Proof,
     tx: UnboundedSender<TrustRequest>,
     prompting: Arc<AtomicBool>,
 }
@@ -242,6 +254,8 @@ enum Open {
     SplitSftp(u64),
     /// Connect a host and open its containers as a new pane of the terminal tab with this id.
     SplitDocker(u64),
+    /// Connect an RDP host's last jump host and open the RDP host's desktop through it.
+    Rdp(Box<Host>),
 }
 
 enum TabKind {
@@ -761,7 +775,7 @@ impl Render for Workspace {
         }
         let overlays = self.overlays(cx);
         let tab_menu = self.tab_menu(cx);
-        let bare = self.chromeless();
+        let bare = self.chromeless() || self.desktop_fills_screen(window);
 
         div()
             .id("root")

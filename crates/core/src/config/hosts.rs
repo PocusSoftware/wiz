@@ -19,6 +19,27 @@ pub enum AuthMethod {
     Agent,
 }
 
+/// What a host is reached with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    /// A shell (and files, desktops, containers) over SSH.
+    #[default]
+    Ssh,
+    /// A Windows (or xrdp) desktop over RDP.
+    Rdp,
+}
+
+impl Protocol {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    fn is_ssh(&self) -> bool {
+        *self == Self::Ssh
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Host {
     pub name: String,
@@ -26,6 +47,11 @@ pub struct Host {
     #[serde(default = "default_port")]
     pub port: u16,
     pub user: String,
+    #[serde(default, skip_serializing_if = "Protocol::is_ssh")]
+    pub protocol: Protocol,
+    /// Windows domain an RDP login belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     /// Folder the host is listed under on the hosts page. `None` is ungrouped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -98,6 +124,25 @@ impl Host {
         if self.user.is_empty() {
             return Err("User is required.".into());
         }
+        if self.port == 0 {
+            return Err("Port must be 1-65535.".into());
+        }
+        if let Some(g) = &self.group
+            && (g.chars().count() > 40 || g.chars().any(char::is_control))
+        {
+            return Err("Folder must be 40 characters or fewer.".into());
+        }
+        match self.protocol {
+            Protocol::Ssh => self.validate_ssh(),
+            Protocol::Rdp => self.validate_rdp(),
+        }
+    }
+
+    /// The rest of `validate` for an SSH host, whose user reaches ssh and rsync command lines.
+    fn validate_ssh(&self) -> std::result::Result<(), String> {
+        if self.domain.is_some() {
+            return Err("Domain is only for RDP hosts.".into());
+        }
         if self.user.len() > 64
             || self
                 .user
@@ -110,20 +155,48 @@ impl Host {
         if self.user.starts_with('-') {
             return Err("User can't start with -.".into());
         }
-        if self.port == 0 {
-            return Err("Port must be 1-65535.".into());
-        }
-        if let Some(g) = &self.group
-            && (g.chars().count() > 40 || g.chars().any(char::is_control))
-        {
-            return Err("Folder must be 40 characters or fewer.".into());
-        }
         if let Some(cmd) = &self.startup
             && (cmd.chars().count() > 1000 || cmd.chars().any(char::is_control))
         {
             return Err("Startup command must be one line of 1000 characters or fewer.".into());
         }
         super::check_forwards(&self.forwards)?;
+        Ok(())
+    }
+
+    /// The rest of `validate` for an RDP host. Windows names allow spaces, `@` (an email
+    /// address) and `\` (`DOMAIN\user`), and nothing here reaches a shell.
+    fn validate_rdp(&self) -> std::result::Result<(), String> {
+        if self.user.chars().count() > 256
+            || self.user.chars().any(char::is_control)
+            || self.user.trim() != self.user
+        {
+            return Err(
+                "User must be 256 characters or fewer, without spaces at either end.".into(),
+            );
+        }
+        if let Some(d) = &self.domain
+            && (d.is_empty()
+                || d.len() > 255
+                || !d
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)))
+        {
+            return Err("Domain can only hold letters, digits, dots, - and _.".into());
+        }
+        if self.auth != AuthMethod::Password {
+            return Err("RDP hosts log in with a password.".into());
+        }
+        if self.forward_agent
+            || self.forward_x11
+            || !self.forwards.is_empty()
+            || self.startup.is_some()
+        {
+            return Err(
+                "Agent and X11 forwarding, port forwards and startup commands are only for SSH hosts."
+                    .into(),
+            );
+        }
         Ok(())
     }
 }
@@ -184,6 +257,9 @@ impl Config {
             let Some(hop) = self.hosts.iter().find(|h| h.account() == account) else {
                 return Err("The jump host is no longer saved.".into());
             };
+            if hop.protocol != Protocol::Ssh {
+                return Err("The jump host must be an SSH host.".into());
+            }
             if hop.account() == host.account() || chain.iter().any(|h| h.account() == account) {
                 return Err("The jump hosts go round in a circle.".into());
             }

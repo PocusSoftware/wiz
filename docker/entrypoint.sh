@@ -1,5 +1,5 @@
 #!/bin/sh
-# MODE=password | key | ftp
+# MODE=password | key | ftp | rdp
 set -e
 if [ -f /keys/authorized_keys ]; then
   install -o tester -g tester -m 600 /keys/authorized_keys /home/tester/.ssh/authorized_keys
@@ -14,6 +14,16 @@ if [ "$MODE" = "ftp" ]; then
   # A server with FTP instead of SFTP: no sftp subsystem, vsftpd on port 21.
   sed -i '/^Subsystem/d' /etc/ssh/sshd_config
   vsftpd -obackground=YES -oseccomp_sandbox=NO /etc/vsftpd/vsftpd.conf
+fi
+if [ "$MODE" = "rdp" ]; then
+  # xrdp with a self-signed certificate and openbox on a blue background, next to sshd for
+  # tunnelled tests.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=wiz-rdp \
+    -keyout /etc/xrdp/key.pem -out /etc/xrdp/cert.pem 2>/dev/null
+  printf '#!/bin/sh\nxsetroot -solid "#336699"\nexec openbox\n' >/etc/xrdp/startwm.sh && chmod +x /etc/xrdp/startwm.sh
+  rm -f /var/run/xrdp-sesman.pid /var/run/xrdp.pid /tmp/.X*-lock /tmp/.X11-unix/X*
+  xrdp-sesman
+  xrdp
 fi
 if [ "$MODE" = "key" ]; then
   # alpine locks accounts without password hash for sshd; set a random one

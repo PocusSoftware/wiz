@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, Wr
 use tokio::sync::mpsc;
 
 use super::zrle::Zrle;
+use super::{Desktop, Event, Frame, Input, Quality};
 use crate::{Error, Result, locked};
 
 const RAW: i32 = 0;
@@ -18,87 +19,6 @@ const LAST_RECT: i32 = -224;
 const EXTENDED_DESKTOP_SIZE: i32 = -308;
 /// Clipboard text above this is dropped rather than read into memory.
 const MAX_CLIPBOARD: u32 = 10 * 1024 * 1024;
-
-/// What the server drew last: BGRA pixels, top row first.
-#[derive(Debug, Default)]
-pub struct Frame {
-    pub width: usize,
-    pub height: usize,
-    pub pixels: Vec<u8>,
-    /// Bumped on every change, so the window knows when to draw it again.
-    pub serial: u64,
-}
-
-impl Frame {
-    fn resize(&mut self, width: usize, height: usize) {
-        if (width, height) != (self.width, self.height) {
-            (self.width, self.height) = (width, height);
-            self.pixels = vec![0; width * height * 4];
-            self.serial += 1;
-        }
-    }
-
-    /// Copy `src` (BGRA, `w` wide) to `x`, `y`, clipped to the frame.
-    fn put(&mut self, x: usize, y: usize, w: usize, h: usize, src: &[u8]) {
-        let cols = w.min(self.width.saturating_sub(x));
-        for row in 0..h.min(self.height.saturating_sub(y)) {
-            let to = ((y + row) * self.width + x) * 4;
-            let from = row * w * 4;
-            self.pixels[to..to + cols * 4].copy_from_slice(&src[from..from + cols * 4]);
-        }
-        self.serial += 1;
-    }
-
-    fn copy(&mut self, sx: usize, sy: usize, x: usize, y: usize, w: usize, h: usize) {
-        if sx + w > self.width || sy + h > self.height {
-            return;
-        }
-        let mut block = Vec::with_capacity(w * h * 4);
-        for row in sy..sy + h {
-            let at = (row * self.width + sx) * 4;
-            block.extend_from_slice(&self.pixels[at..at + w * 4]);
-        }
-        self.put(x, y, w, h, &block);
-    }
-}
-
-/// What the window sends to the desktop.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Input {
-    Key {
-        keysym: u32,
-        down: bool,
-    },
-    /// `buttons`: bit 0 left, 1 middle, 2 right, 3 and 4 wheel up and down.
-    Pointer {
-        x: u16,
-        y: u16,
-        buttons: u8,
-    },
-    Clipboard(String),
-    /// Ask the server to make the desktop this size.
-    Resize {
-        width: u16,
-        height: u16,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    /// The frame changed.
-    Frame,
-    Clipboard(String),
-    Bell,
-    /// The connection ended, with the reason if it failed.
-    Closed(Option<String>),
-}
-
-pub struct Desktop {
-    pub name: String,
-    pub frame: Arc<Mutex<Frame>>,
-    pub input: mpsc::Sender<Input>,
-    pub events: mpsc::Receiver<Event>,
-}
 
 /// One screen of the desktop, as `ExtendedDesktopSize` reports it; resizing names them.
 #[derive(Debug, Clone, Copy)]
@@ -111,8 +31,8 @@ fn bad(what: &str) -> Error {
     Error::Desktop(format!("the desktop sent {what}"))
 }
 
-/// Log in to the VNC server on `stream` and start showing its desktop.
-pub async fn connect<S>(stream: S) -> Result<Desktop>
+/// Log in to the VNC server on `stream` and start showing its desktop at `quality`.
+pub async fn connect<S>(stream: S, quality: Quality) -> Result<Desktop>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -147,7 +67,7 @@ where
     let mut name = vec![0u8; len as usize];
     r.read_exact(&mut name).await?;
 
-    w.write_all(&set_pixel_format()).await?;
+    w.write_all(&set_pixel_format(quality)).await?;
     w.write_all(&set_encodings(&[
         ZRLE,
         COPY_RECT,
@@ -169,7 +89,7 @@ where
     let (f, done) = (frame.clone(), events_tx.clone());
     tokio::spawn(async move {
         let end = tokio::select! {
-            r = read_loop(r, &f, &events_tx, &requests, &screens) => r.err().map(|e| e.to_string()),
+            r = read_loop(r, quality, &f, &events_tx, &requests, &screens) => r.err().map(|e| e.to_string()),
             () = done.closed() => return,
         };
         let _ = done.send(Event::Closed(end)).await;
@@ -189,14 +109,20 @@ async fn reason<R: AsyncRead + Unpin>(r: &mut R) -> Result<String> {
     Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
-/// 32 bits per pixel, little endian, red in bits 16-23: blue, green, red, unused in memory,
-/// which is the BGRA order the window draws.
-fn set_pixel_format() -> Vec<u8> {
-    let mut m = vec![0, 0, 0, 0, 32, 24, 0, 1];
-    for max in [255u16; 3] {
+/// Full: 32 bits per pixel, little endian, red in bits 16-23: blue, green, red, unused in
+/// memory, which is the BGRA order the window draws. Fast: 16 bits, little endian, 5 red,
+/// 6 green and 5 blue (RGB565), half the bytes before compression.
+fn set_pixel_format(quality: Quality) -> Vec<u8> {
+    let (bits, depth, max, shift) = match quality {
+        Quality::Full => (32, 24, [255u16; 3], [16, 8, 0]),
+        Quality::Fast => (16, 16, [31, 63, 31], [11, 5, 0]),
+    };
+    let mut m = vec![0, 0, 0, 0, bits, depth, 0, 1];
+    for max in max {
         m.extend(max.to_be_bytes());
     }
-    m.extend([16, 8, 0, 0, 0, 0]);
+    m.extend(shift);
+    m.extend([0, 0, 0]);
     m
 }
 
@@ -280,12 +206,13 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 
 async fn read_loop<R: AsyncRead + Unpin>(
     mut r: ReadHalf<R>,
+    quality: Quality,
     frame: &Mutex<Frame>,
     events: &mpsc::Sender<Event>,
     requests: &mpsc::Sender<Vec<u8>>,
     screens: &Mutex<Vec<Screen>>,
 ) -> Result<()> {
-    let mut zrle = Zrle::new();
+    let mut zrle = Zrle::new(quality);
     loop {
         match r.read_u8().await? {
             0 => {
@@ -355,11 +282,13 @@ async fn rect<R: AsyncRead + Unpin>(
     let encoding = i32::from_be_bytes([head[8], head[9], head[10], head[11]]);
     match encoding {
         RAW => {
-            let mut px = vec![0u8; w * h * 4];
-            r.read_exact(&mut px).await?;
-            for p in px.chunks_mut(4) {
-                p[3] = 255;
-            }
+            let quality = zrle.quality();
+            let mut raw = vec![0u8; w * h * quality.raw_size()];
+            r.read_exact(&mut raw).await?;
+            let px: Vec<u8> = raw
+                .chunks(quality.raw_size())
+                .flat_map(|p| quality.to_bgra(p))
+                .collect();
             locked(frame).put(x, y, w, h, &px);
         }
         COPY_RECT => {
@@ -443,7 +372,7 @@ mod tests {
     #[tokio::test]
     async fn draws_updates_and_sends_input() {
         let (client, mut server) = duplex(1 << 16);
-        let (desk, ()) = tokio::join!(connect(client), greet(&mut server));
+        let (desk, ()) = tokio::join!(connect(client, Quality::Full), greet(&mut server));
         let mut desk = desk.unwrap();
         assert_eq!(desk.name, "test");
 
@@ -526,6 +455,16 @@ mod tests {
         assert!(matches!(desk.events.recv().await, Some(Event::Closed(_))));
     }
 
+    #[test]
+    fn fast_asks_for_16_bit_pixels() {
+        assert_eq!(set_pixel_format(Quality::Full)[4..6], [32, 24]);
+        let fast = set_pixel_format(Quality::Fast);
+        assert_eq!(fast.len(), 20);
+        assert_eq!(fast[4..8], [16, 16, 0, 1]);
+        assert_eq!(fast[8..14], [0, 31, 0, 63, 0, 31]);
+        assert_eq!(fast[14..17], [11, 5, 0]);
+    }
+
     #[tokio::test]
     async fn a_desktop_with_a_password_is_refused() {
         let (client, mut server) = duplex(1024);
@@ -535,7 +474,7 @@ mod tests {
             server.read_exact(&mut v).await.unwrap();
             server.write_all(&[1, 2]).await.unwrap();
         };
-        let (r, ()) = tokio::join!(connect(client), serve);
+        let (r, ()) = tokio::join!(connect(client, Quality::Full), serve);
         let e = r.err().unwrap().to_string();
         assert!(e.contains("password"), "{e}");
     }

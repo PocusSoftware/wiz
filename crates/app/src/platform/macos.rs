@@ -15,7 +15,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSString, NSURL};
 
-use crate::workspace::{NextTab, PrevTab, Quit, ResetZoom, SelectTab, Workspace, ZoomIn, ZoomOut};
+use crate::workspace::{
+    NextTab, PrevTab, Quit, ResetZoom, SelectTab, ToggleFullScreen, Workspace, ZoomIn, ZoomOut,
+};
 
 /// Large transfers between this Mac and a server can run through rsync.
 pub const RSYNC: bool = true;
@@ -30,6 +32,9 @@ pub const OS: gpui::OperatingSystem = gpui::OperatingSystem::Mac;
 pub const QUIT_KEYS: &str = "⌘Q";
 
 pub const ZOOM_KEYS: &str = "⌘= and ⌘- change it, ⌘0 resets it.";
+
+/// Full screen, which a remote desktop fills on its own: the key to leave it then.
+pub const FULL_SCREEN_KEYS: &str = "ctrl-cmd-f";
 
 /// Placeholder of the agent socket setting: what an empty one uses.
 pub const AGENT_DEFAULT: &str = "SSH_AUTH_SOCK";
@@ -53,6 +58,7 @@ pub fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-+", ZoomIn, None),
         KeyBinding::new("cmd--", ZoomOut, None),
         KeyBinding::new("cmd-0", ResetZoom, None),
+        KeyBinding::new(FULL_SCREEN_KEYS, ToggleFullScreen, None),
     ];
     keys.extend(
         DIGITS
@@ -67,7 +73,14 @@ pub fn fixed_bindings() -> Vec<KeyBinding> {
 pub fn is_fixed(keys: &str) -> bool {
     matches!(
         keys,
-        "cmd-q" | "ctrl-tab" | "ctrl-shift-tab" | "cmd-=" | "cmd-+" | "cmd--" | "cmd-0"
+        "cmd-q"
+            | "ctrl-tab"
+            | "ctrl-shift-tab"
+            | "cmd-="
+            | "cmd-+"
+            | "cmd--"
+            | "cmd-0"
+            | FULL_SCREEN_KEYS
     ) || DIGITS.contains(&keys)
 }
 
@@ -129,6 +142,42 @@ pub const PASTE_KEYS: &[&str] = &[];
 /// type password).
 pub fn terminal_chord(m: Modifiers) -> Option<bool> {
     m.platform.then_some(m.shift)
+}
+
+/// Letters whose Cmd shortcut is the same letter's Ctrl shortcut on Windows: select all,
+/// bold, copy, find, italic, open, print, reload, save, underline, cut, redo, undo. Wiz's
+/// own shortcuts keep their letters (`shortcuts::taken_by`).
+const CTRL_LETTERS: [&str; 13] = [
+    "a", "b", "c", "f", "i", "o", "p", "r", "s", "u", "x", "y", "z",
+];
+
+/// What a Mac shortcut is on a remote Windows desktop: the keys to hold there, by
+/// `desktop::keysym` name, in the order they go down. `None` for keys that go as they are.
+pub fn remote_shortcut(m: Modifiers, key: &str) -> Option<Vec<&'static str>> {
+    if m.control || m.function || (m.platform && m.alt) {
+        return None;
+    }
+    let keys: &[&'static str] = match (m.platform, m.alt, key) {
+        (true, _, "z") if m.shift => return Some(vec!["control", "y"]),
+        (true, _, "left") => &["home"],
+        (true, _, "right") => &["end"],
+        (true, _, "up") => &["control", "home"],
+        (true, _, "down") => &["control", "end"],
+        (true, _, k) => &["control", CTRL_LETTERS.into_iter().find(|&l| l == k)?],
+        (_, true, "left") => &["control", "left"],
+        (_, true, "right") => &["control", "right"],
+        (_, true, "backspace") => &["control", "backspace"],
+        (_, true, "delete") => &["control", "delete"],
+        _ => return None,
+    };
+    // Shift stays held: with it the shortcut selects as it moves.
+    Some(
+        m.shift
+            .then_some("shift")
+            .into_iter()
+            .chain(keys.iter().copied())
+            .collect(),
+    )
 }
 
 /// Pasting is Cmd+V (`terminal_chord`); Ctrl+V and Shift+Insert go to the shell.
@@ -470,7 +519,37 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
-    use super::{COMMAND_MARK, command_script};
+    use gpui::Modifiers;
+
+    use super::{COMMAND_MARK, command_script, remote_shortcut};
+
+    #[test]
+    fn mac_shortcuts_become_windows_ones() {
+        let cmd = Modifiers::command();
+        let cmd_shift = Modifiers::command_shift();
+        let opt = Modifiers::alt();
+        let opt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        let cases: [(Modifiers, &str, Option<Vec<&str>>); 9] = [
+            (cmd, "c", Some(vec!["control", "c"])),
+            (cmd_shift, "x", Some(vec!["shift", "control", "x"])),
+            (cmd_shift, "z", Some(vec!["control", "y"])),
+            (cmd, "left", Some(vec!["home"])),
+            (cmd_shift, "down", Some(vec!["shift", "control", "end"])),
+            (opt_shift, "right", Some(vec!["shift", "control", "right"])),
+            (opt, "backspace", Some(vec!["control", "backspace"])),
+            // Not a Windows shortcut, and Ctrl is Ctrl already.
+            (cmd, "k", None),
+            (Modifiers::control(), "c", None),
+        ];
+        for (m, key, want) in cases {
+            assert_eq!(remote_shortcut(m, key), want, "{m:?} {key}");
+        }
+        assert_eq!(remote_shortcut(opt, "e"), None);
+    }
 
     fn run(script: &Path, bin: &Path, cwd: &Path, args: &[&str]) -> (bool, String) {
         let out = std::process::Command::new(script)

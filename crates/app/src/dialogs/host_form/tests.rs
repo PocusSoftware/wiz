@@ -53,6 +53,8 @@ fn os_logo_kept_only_for_the_same_address(cx: &mut TestAppContext) {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Agent,
     };
     let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
@@ -64,6 +66,83 @@ fn os_logo_kept_only_for_the_same_address(cx: &mut TestAppContext) {
     });
     let moved = form.update(cx, HostForm::try_save).unwrap();
     assert_eq!(moved.os, None);
+}
+
+#[gpui::test]
+fn editing_an_rdp_host_keeps_it_one(cx: &mut TestAppContext) {
+    let _g = unlocked();
+    let old = Host {
+        name: "desk".into(),
+        host: "win.example".into(),
+        port: 3389,
+        user: "Jane Doe".into(),
+        group: None,
+        pinned: false,
+        jump: None,
+        os: None,
+        logo: None,
+        tags: Vec::new(),
+        startup: None,
+        forward_agent: false,
+        forward_x11: false,
+        forwards: Vec::new(),
+        protocol: Protocol::Rdp,
+        domain: Some("CORP".into()),
+        auth: AuthMethod::Password,
+    };
+    let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
+    form.update(cx, |f, cx| {
+        f.password.update(cx, |t, _| t.set_value("hunter2"))
+    });
+    let saved = form.update(cx, HostForm::try_save).unwrap();
+    assert_eq!(saved.protocol, Protocol::Rdp);
+    assert_eq!(saved.domain.as_deref(), Some("CORP"));
+}
+
+#[gpui::test]
+fn a_new_rdp_host_drops_what_only_ssh_has(cx: &mut TestAppContext) {
+    let _g = unlocked();
+    let form = cx.new(|cx| HostForm::new(Start::New, Vec::new(), Vec::new(), cx));
+    let port = |form: &Entity<HostForm>, cx: &mut TestAppContext| {
+        form.read_with(cx, |f, cx| f.port.read(cx).value().to_string())
+    };
+    form.update(cx, |f, cx| {
+        f.set_protocol(Protocol::Rdp, cx);
+        f.host.update(cx, |t, _| t.set_value("win.example"));
+        // Left over from the SSH side of the form.
+        f.mode = Mode::Agent;
+        f.forward_agent = true;
+        f.startup.update(cx, |t, _| t.set_value("tmux"));
+        f.password.update(cx, |t, _| t.set_value("hunter2"));
+    });
+    assert_eq!(port(&form, cx), "3389");
+    // Windows has no root to fall back on.
+    assert!(form.update(cx, HostForm::try_save).is_err());
+    form.update(cx, |f, cx| {
+        f.user.update(cx, |t, _| t.set_value("Jane Doe"));
+        f.domain.update(cx, |t, _| t.set_value("CORP"));
+    });
+    let saved = form.update(cx, HostForm::try_save).unwrap();
+    assert_eq!(saved.protocol, Protocol::Rdp);
+    assert_eq!(saved.port, 3389);
+    assert_eq!(saved.domain.as_deref(), Some("CORP"));
+    assert_eq!(saved.auth, AuthMethod::Password);
+    assert!(saved.startup.is_none() && !saved.forward_agent);
+    assert_eq!(
+        secrets::get(Kind::Password, &saved.account())
+            .unwrap()
+            .map(|s| s.reveal().to_string()),
+        Some("hunter2".into())
+    );
+
+    // Back to SSH the default port follows, a port typed by hand stays.
+    form.update(cx, |f, cx| f.set_protocol(Protocol::Ssh, cx));
+    assert_eq!(port(&form, cx), "22");
+    form.update(cx, |f, cx| {
+        f.port.update(cx, |t, _| t.set_value("2200"));
+        f.set_protocol(Protocol::Rdp, cx);
+    });
+    assert_eq!(port(&form, cx), "2200");
 }
 
 #[gpui::test]
@@ -84,6 +163,8 @@ fn picked_logo_is_saved_and_unknown_ones_dropped(cx: &mut TestAppContext) {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Agent,
     };
     let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
@@ -161,6 +242,8 @@ fn copy_starts_as_a_new_host_with_the_same_settings(cx: &mut TestAppContext) {
         forward_agent: false,
         forward_x11: false,
         forwards: Vec::new(),
+        protocol: Protocol::Ssh,
+        domain: None,
         auth: AuthMethod::Agent,
     };
     let form = cx.new(|cx| {

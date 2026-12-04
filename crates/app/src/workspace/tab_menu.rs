@@ -383,6 +383,22 @@ impl Workspace {
             );
         }
         if matches!(tab.kind, TabKind::Desktop(_)) {
+            let keys = crate::platform::format_keys(crate::platform::FULL_SCREEN_KEYS);
+            items.push(
+                menu_row("tm-full-screen", "maximize", "Full screen", keys).on_click(cx.listener(
+                    move |t, _, w, cx| {
+                        t.tab_menu = None;
+                        if let Some(ix) = t.tabs.iter().position(|t| t.id == id) {
+                            t.select_tab(ix, w, cx);
+                        }
+                        w.toggle_fullscreen();
+                    },
+                )),
+            );
+        }
+        if let TabKind::Desktop(v) = &tab.kind
+            && v.read(cx).can_stop()
+        {
             items.push(
                 menu_row("tm-stop-desktop", "stop", "Stop VNC desktop", "").on_click(cx.listener(
                     move |t, _, w, cx| {
@@ -475,7 +491,8 @@ impl Workspace {
             return Some(self.menu_overlay(usize::MAX - 1, at, Anchor::TopLeft, MENU_W, [add], cx));
         };
         let ix = self.cfg.hosts.iter().position(|h| h.account() == account)?;
-        let pinned = self.cfg.hosts[ix].pinned;
+        let host = &self.cfg.hosts[ix];
+        let pinned = host.pinned;
         let open = |id: &'static str, icon_name: &str, text: &str, what: fn() -> Open| {
             menu_row(id, icon_name, text.to_string(), "")
                 .on_click(cx.listener(move |t, _, w, cx| {
@@ -484,13 +501,20 @@ impl Workspace {
                 }))
                 .into_any_element()
         };
-        let items = [
-            open("hm-shell", "terminal", "New terminal", || Open::Shell),
-            open("hm-files", "folder", "Files (SFTP)", || Open::Sftp),
-            open("hm-docker", "container", "Docker containers", || {
-                Open::Docker
-            }),
-            open("hm-desktop", "monitor", "VNC desktop", || Open::Desktop),
+        let mut items = match host.protocol {
+            Protocol::Ssh => vec![
+                open("hm-shell", "terminal", "New terminal", || Open::Shell),
+                open("hm-files", "folder", "Files (SFTP)", || Open::Sftp),
+                open("hm-docker", "container", "Docker containers", || {
+                    Open::Docker
+                }),
+                open("hm-desktop", "monitor", "VNC desktop", || Open::Desktop),
+            ],
+            Protocol::Rdp => vec![open("hm-rdp", "monitor", "Remote desktop", || {
+                Open::Desktop
+            })],
+        };
+        items.extend([
             div()
                 .my_1()
                 .h(px(1.))
@@ -525,7 +549,7 @@ impl Workspace {
                     t.ask_delete_host(ix, w, cx);
                 }))
                 .into_any_element(),
-        ];
+        ]);
         Some(self.menu_overlay(usize::MAX - 1, at, Anchor::TopLeft, MENU_W, items, cx))
     }
 
@@ -587,7 +611,15 @@ impl Workspace {
             terminal.into_any_element(),
             local.into_any_element(),
         ];
-        if !self.cfg.hosts.is_empty() {
+        // An RDP desktop can't be a pane.
+        let ssh_hosts = || {
+            self.cfg
+                .hosts
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.protocol == Protocol::Ssh)
+        };
+        if ssh_hosts().next().is_some() {
             items.push(
                 div()
                     .my_1()
@@ -606,7 +638,7 @@ impl Workspace {
             );
         }
         let logos = crate::prefs::get().show_os_logos();
-        for (ix, h) in self.cfg.hosts.iter().enumerate() {
+        for (ix, h) in ssh_hosts() {
             let name = privacy::redact(&h.name).into_owned();
             let button = |id: &'static str, icon_name: &str, tip: String, what: fn(u64) -> Open| {
                 Self::pane_button((id, ix), icon_name, tip.into()).on_click(cx.listener(
