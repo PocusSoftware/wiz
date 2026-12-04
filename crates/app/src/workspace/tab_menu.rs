@@ -385,15 +385,15 @@ impl Workspace {
         if matches!(tab.kind, TabKind::Desktop(_)) {
             let keys = crate::platform::format_keys(crate::platform::FULL_SCREEN_KEYS);
             items.push(
-                menu_row("tm-full-screen", "maximize", "Full screen", keys).on_click(cx.listener(
-                    move |t, _, w, cx| {
+                menu_row("tm-full-screen", "fullscreen", "Full screen", keys).on_click(
+                    cx.listener(move |t, _, w, cx| {
                         t.tab_menu = None;
                         if let Some(ix) = t.tabs.iter().position(|t| t.id == id) {
                             t.select_tab(ix, w, cx);
                         }
                         w.toggle_fullscreen();
-                    },
-                )),
+                    }),
+                ),
             );
         }
         if let TabKind::Desktop(v) = &tab.kind

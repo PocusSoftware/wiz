@@ -655,9 +655,9 @@ impl Workspace {
             session.push(
                 icon_button(
                     "full-screen-btn",
-                    "maximize",
+                    "fullscreen",
                     format!(
-                        "Full screen ({})",
+                        "Full screen ({}, Esc twice to leave)",
                         crate::platform::format_keys(crate::platform::FULL_SCREEN_KEYS)
                     ),
                     palette().muted,

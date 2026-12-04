@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, ClipboardItem, Context, Corners, FocusHandle, Focusable, IntoElement, KeyDownEvent,
@@ -28,6 +29,8 @@ use crate::widgets::{icon, primary_button};
 const WHEEL_STEP: f32 = 24.;
 /// Below this the tab is too small to be worth resizing the desktop to.
 const MIN_SIZE: (u16, u16) = (320, 200);
+/// Two presses of Escape this close together leave full screen.
+const DOUBLE_ESCAPE: Duration = Duration::from_millis(500);
 
 /// Where the desktop comes from.
 #[derive(Clone)]
@@ -73,6 +76,10 @@ pub struct DesktopView {
     wheel: f32,
     /// Clipboard text last passed either way, so it isn't sent back.
     clipboard: Option<String>,
+    /// When Escape was last pressed in full screen, unless that press left it.
+    escaped: Option<Instant>,
+    /// A shown desktop ended: the next frame leaves full screen, which has nothing left to show.
+    leave_full_screen: bool,
 }
 
 impl DesktopView {
@@ -96,6 +103,8 @@ impl DesktopView {
             mods: Modifiers::default(),
             wheel: 0.,
             clipboard: None,
+            escaped: None,
+            leave_full_screen: false,
         }
     }
 
@@ -184,7 +193,9 @@ impl DesktopView {
     }
 
     fn end(&mut self, why: String, cx: &mut Context<Self>) {
+        let was_shown = matches!(self.state, State::Shown { .. });
         self.state = State::Ended(why.into());
+        self.leave_full_screen = was_shown;
         self.release_all();
         cx.notify();
     }
@@ -257,8 +268,21 @@ impl DesktopView {
         self.image.as_ref().map(|(_, i)| i.clone())
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
+        if ks.key == "escape" && ks.modifiers == Modifiers::none() && window.is_fullscreen() {
+            let now = Instant::now();
+            if self
+                .escaped
+                .take()
+                .is_some_and(|at| now - at < DOUBLE_ESCAPE)
+            {
+                window.toggle_fullscreen();
+                cx.stop_propagation();
+                return;
+            }
+            self.escaped = Some(now);
+        }
         if !matches!(self.state, State::Shown { .. }) {
             return;
         }
@@ -507,7 +531,10 @@ impl Focusable for DesktopView {
 }
 
 impl Render for DesktopView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.leave_full_screen) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
         let image = self.refresh_image();
         let (view, stale, area, scale) = (
             cx.entity(),
@@ -544,7 +571,7 @@ impl Render for DesktopView {
             .id("desktop")
             .track_focus(&self.focus)
             .key_context("Desktop")
-            .on_key_down(cx.listener(|t, ev: &KeyDownEvent, _, cx| t.key_down(ev, cx)))
+            .on_key_down(cx.listener(|t, ev: &KeyDownEvent, w, cx| t.key_down(ev, w, cx)))
             .on_key_up(cx.listener(|t, ev: &KeyUpEvent, _, _| t.key_up(ev)))
             .on_modifiers_changed(
                 cx.listener(|t, ev: &ModifiersChangedEvent, _, _| t.modifiers(ev.modifiers)),
@@ -595,8 +622,6 @@ impl Render for DesktopView {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use wiz_core::config::{AuthMethod, Host, Protocol};
     use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
@@ -661,7 +686,6 @@ mod tests {
     }
 
     /// An RDP tab showing a desktop, and what it sends the server.
-    #[cfg(target_os = "macos")]
     fn rdp_view(cx: &mut TestAppContext) -> (&mut VisualTestContext, mpsc::Receiver<Input>) {
         let dir = tempfile::tempdir().unwrap();
         let source = Source::Rdp {
@@ -691,9 +715,10 @@ mod tests {
     }
 
     /// Key presses sent, by keysym name, `+` for down and `-` for up.
-    #[cfg(target_os = "macos")]
     fn keys_sent(rx: &mut mpsc::Receiver<Input>) -> Vec<String> {
-        let names = ["shift", "control", "alt", "home", "left", "v", "c", "k"];
+        let names = [
+            "shift", "control", "alt", "home", "left", "v", "c", "k", "escape",
+        ];
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|i| match i {
                 Input::Key { keysym, down } => {
@@ -740,6 +765,36 @@ mod tests {
             keys_sent(&mut rx),
             ["clipboard hi", "+control", "+v", "-v", "-control"]
         );
+    }
+
+    #[gpui::test]
+    fn escape_twice_leaves_full_screen(cx: &mut TestAppContext) {
+        let _g = crate::testing::GLOBALS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (cx, mut rx) = rdp_view(cx);
+        cx.simulate_keystrokes("escape escape");
+        assert_eq!(keys_sent(&mut rx), ["+escape", "+escape"]);
+        cx.update(|w, _| w.toggle_fullscreen());
+        cx.simulate_keystrokes("escape");
+        assert!(cx.update(|w, _| w.is_fullscreen()));
+        assert_eq!(keys_sent(&mut rx), ["+escape"]);
+        cx.simulate_keystrokes("escape");
+        assert!(!cx.update(|w, _| w.is_fullscreen()));
+        assert!(keys_sent(&mut rx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_disconnect_leaves_full_screen(cx: &mut TestAppContext) {
+        let _g = crate::testing::GLOBALS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (cx, _rx) = rdp_view(cx);
+        let view = cx.update(|w, _| w.root::<DesktopView>().flatten()).unwrap();
+        cx.update(|w, _| w.toggle_fullscreen());
+        view.update(cx, |v, cx| v.on_event(Event::Closed(None), cx));
+        cx.run_until_parked();
+        assert!(!cx.update(|w, _| w.is_fullscreen()));
     }
 
     #[gpui::test]

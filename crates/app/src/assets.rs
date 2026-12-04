@@ -35,6 +35,7 @@ icons!(
     "folder",
     "minus",
     "maximize",
+    "fullscreen",
     "file",
     "arrow-left",
     "arrow-right",
