@@ -2308,6 +2308,8 @@ fn rdp_host() -> Host {
 #[gpui::test]
 fn an_rdp_host_behind_a_jump_host_connects_only_the_jump_host(cx: &mut TestAppContext) {
     let _g = setup();
+    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
+    secrets::unlock("masterpass1").unwrap();
     let (root, cx) = open_root(cx);
     let jump = Host {
         auth: AuthMethod::Agent,
