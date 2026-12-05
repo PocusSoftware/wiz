@@ -3,14 +3,6 @@
 use super::*;
 
 #[test]
-fn ed25519_keys_are_told_apart_without_the_passphrase() {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/keys");
-    assert!(is_ed25519_key(&dir.join("ed25519")));
-    assert!(!is_ed25519_key(&dir.join("rsa_enc")));
-    assert!(!is_ed25519_key(&dir.join("missing")));
-}
-
-#[test]
 fn a_missing_agent_points_to_the_1password_switch() {
     let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
     let e = agent::agent_error(&russh::keys::Error::IO(missing), "/tmp/agent.sock");

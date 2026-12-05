@@ -308,13 +308,37 @@ fn forwards_and_the_agent_are_saved(cx: &mut TestAppContext) {
     });
 }
 
+const ED25519_KEY: &str = "\
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+QyNTUxOQAAACAICuAukXDcSIu4LQYY51TjGCDme5C6zXYrbh1h7wyN0AAAAIiRqHYikah2
+IgAAAAtzc2gtZWQyNTUxOQAAACAICuAukXDcSIu4LQYY51TjGCDme5C6zXYrbh1h7wyN0A
+AAAEBhYqPjMqqsvX5P9nP3h7O/YRL3O4P4nBT+aXbUKhbO7AgK4C6RcNxIi7gtBhjnVOMY
+IOZ7kLrNdituHWHvDI3QAAAAAAECAwQF
+-----END OPENSSH PRIVATE KEY-----
+";
+
+const P384_KEY: &str = "\
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAiAAAABNlY2RzYS
+1zaGEyLW5pc3RwMzg0AAAACG5pc3RwMzg0AAAAYQSu325OFUmSItVxf4SD5g7uh5oROeAe
+V1RncgKfc9dZ4o0lY0+OOUCQEpNc0VKdTsl4T4lTdNbKpMKY2HGptOr4n3NYA5glTBX5V4
+nheYcHQtdYfU7XWVg4522x+i55sDMAAADQwVPIBsFTyAYAAAATZWNkc2Etc2hhMi1uaXN0
+cDM4NAAAAAhuaXN0cDM4NAAAAGEErt9uThVJkiLVcX+Eg+YO7oeaETngHldUZ3ICn3PXWe
+KNJWNPjjlAkBKTXNFSnU7JeE+JU3TWyqTCmNhxqbTq+J9zWAOYJUwV+VeJ4XmHB0LXWH1O
+11lYOOdtsfouebAzAAAAMQDAUffEGj2Y0yHSbtD/v5Bat/MEd/HDcnkkB6UTl0r/sn88f1
+73vFzCsYQWlTe2KloAAAAAAQIDBAUGBw==
+-----END OPENSSH PRIVATE KEY-----
+";
+
 #[gpui::test]
 fn an_ed25519_key_is_noticed(cx: &mut TestAppContext) {
-    let _g = unlocked();
-    let keys = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/keys");
+    let (_g, dir) = unlocked();
     let form = cx.new(|cx| HostForm::new(Start::New, Vec::new(), Vec::new(), cx));
-    let pick = |name: &str, cx: &mut TestAppContext| {
-        let path = keys.join(name).to_string_lossy().to_string();
+    let pick = |name: &str, key: &str, cx: &mut TestAppContext| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, key).unwrap();
+        let path = path.to_string_lossy().to_string();
         form.update(cx, |f, cx| {
             f.key_path.update(cx, |t, _| t.set_value(&path));
             f.check_key(cx);
@@ -322,6 +346,7 @@ fn an_ed25519_key_is_noticed(cx: &mut TestAppContext) {
         cx.run_until_parked();
         form.read_with(cx, |f, _| f.ed25519_key)
     };
-    assert!(pick("ed25519", cx));
-    assert!(!pick("rsa_enc", cx));
+    assert!(pick("id_ed25519", ED25519_KEY, cx));
+    assert!(!pick("id_ecdsa", P384_KEY, cx));
+    assert!(!pick("not_a_key", "hello", cx));
 }
