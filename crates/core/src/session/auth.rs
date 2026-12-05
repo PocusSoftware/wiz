@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use russh::MethodKind;
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse as Kbd};
-use russh::keys::{PrivateKeyWithHashAlg, load_secret_key};
+use russh::keys::{Algorithm, PrivateKey, PrivateKeyWithHashAlg, load_secret_key};
 
 use super::{Credentials, Handler, agent};
 use crate::secrets::Secret;
@@ -85,6 +85,10 @@ pub(super) async fn authenticate(
         }
     }
     Err(Error::AuthFailed)
+}
+
+pub fn is_ed25519_key(path: &std::path::Path) -> bool {
+    PrivateKey::read_openssh_file(path).is_ok_and(|k| k.algorithm() == Algorithm::Ed25519)
 }
 
 async fn key_file(

@@ -18,7 +18,7 @@ use crate::hostkey::HostKeyVerifier;
 use crate::secrets::{self, Kind, Secret};
 use crate::{Error, Result};
 pub use agent::set_socket as set_agent_socket;
-pub use auth::{AuthPrompt, Question};
+pub use auth::{AuthPrompt, Question, is_ed25519_key};
 pub use russh::Sig;
 pub use x11::local_display as x11_display;
 

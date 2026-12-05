@@ -164,6 +164,7 @@ pub struct Settings {
     pub secret_store: Option<String>,
     /// Socket (a pipe on Windows) of the ssh-agent for agent hosts, empty for the default.
     pub agent_socket: Option<String>,
+    pub key_type_hint: Option<bool>,
     pub last_seen_version: Option<String>,
 }
 
@@ -239,6 +240,7 @@ getters! {
     shortcuts: BTreeMap<String, String> = BTreeMap::new();
     secret_store: String = "keychain".into();
     agent_socket: String = String::new();
+    key_type_hint: bool = true;
 }
 
 /// What energy saver turns off or slows down, on top of the saved settings.

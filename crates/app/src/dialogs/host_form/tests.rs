@@ -307,3 +307,21 @@ fn forwards_and_the_agent_are_saved(cx: &mut TestAppContext) {
         assert_eq!(f.forwards.read(cx).value(), "L8080:db:5432, D1080");
     });
 }
+
+#[gpui::test]
+fn an_ed25519_key_is_noticed(cx: &mut TestAppContext) {
+    let _g = unlocked();
+    let keys = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/keys");
+    let form = cx.new(|cx| HostForm::new(Start::New, Vec::new(), Vec::new(), cx));
+    let pick = |name: &str, cx: &mut TestAppContext| {
+        let path = keys.join(name).to_string_lossy().to_string();
+        form.update(cx, |f, cx| {
+            f.key_path.update(cx, |t, _| t.set_value(&path));
+            f.check_key(cx);
+        });
+        cx.run_until_parked();
+        form.read_with(cx, |f, _| f.ed25519_key)
+    };
+    assert!(pick("ed25519", cx));
+    assert!(!pick("rsa_enc", cx));
+}

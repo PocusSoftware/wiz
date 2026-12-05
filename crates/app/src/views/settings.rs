@@ -664,6 +664,15 @@ impl SettingsView {
             button("s-import", "Import")
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Import))),
         ));
+        d = d.child(self.toggle(
+            "s-key-hint",
+            "Key type tip",
+            "In the host form, mention that OpenSSH now makes ECDSA P-384 keys when an \
+             Ed25519 key is picked.",
+            prefs::get().key_type_hint(),
+            |s, v| s.key_type_hint = Some(v),
+            cx,
+        ));
         let socket = self.agent_socket.read(cx).value().trim();
         let offer = self.onepassword.filter(|p| *p != socket);
         d.child(Self::row(

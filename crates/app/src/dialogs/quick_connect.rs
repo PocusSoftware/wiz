@@ -49,7 +49,7 @@ impl QuickConnect {
             target,
             password: cx.new(|cx| TextInput::new("", true, cx)),
             key_path: cx
-                .new(|cx| TextInput::new("~/.ssh/id_ed25519 (default keys if empty)", false, cx)),
+                .new(|cx| TextInput::new("~/.ssh/id_ecdsa (default keys if empty)", false, cx)),
             passphrase: cx.new(|cx| TextInput::new("optional", true, cx)),
             key_mode: false,
             save: false,

@@ -70,6 +70,7 @@ pub struct HostForm {
     forward_x11: bool,
     password: Entity<TextInput>,
     key_path: Entity<TextInput>,
+    ed25519_key: bool,
     passphrase: Entity<TextInput>,
     mode: Mode,
     /// Logo picked by hand, `None` for the one found when connecting.
@@ -115,7 +116,9 @@ impl HostForm {
             Start::Copy(_) => ("(copied)", "(copied)"),
         };
         let password = cx.new(|cx| TextInput::new(secret_hint, true, cx));
-        let key_path = cx.new(|cx| TextInput::new("~/.ssh/id_ed25519", false, cx));
+        let key_path = cx.new(|cx| TextInput::new("~/.ssh/id_ecdsa", false, cx));
+        cx.subscribe(&key_path, |t, _, _: &InputEvent, cx| t.check_key(cx))
+            .detach();
         let passphrase = cx.new(|cx| TextInput::new(passphrase_hint, true, cx));
         let logo_search = cx.new(|cx| TextInput::new("Search, like ubuntu or rhel", false, cx));
         cx.subscribe(&logo_search, |_, _, _: &InputEvent, cx| cx.notify())
@@ -171,7 +174,7 @@ impl HostForm {
                 AuthMethod::Agent => mode = Mode::Agent,
             }
         }
-        Self {
+        let mut form = Self {
             index,
             old,
             copy_of,
@@ -193,6 +196,7 @@ impl HostForm {
             forward_x11,
             password,
             key_path,
+            ed25519_key: false,
             passphrase,
             mode,
             logo,
@@ -200,7 +204,9 @@ impl HostForm {
             logo_search,
             error: None,
             focus: cx.focus_handle(),
-        }
+        };
+        form.check_key(cx);
+        form
     }
 
     pub fn focus_first(&self, window: &mut Window, cx: &mut gpui::App) {
@@ -410,16 +416,19 @@ impl HostForm {
             multiple: false,
             prompt: Some("Choose private key".into()),
         });
-        let input = self.key_path.clone();
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(p) = paths.first()
             {
                 let s = p.to_string_lossy().to_string();
-                input.update(cx, |t, cx| {
-                    t.set_value(&s);
-                    cx.notify();
-                });
+                this.update(cx, |t, cx| {
+                    t.key_path.update(cx, |i, cx| {
+                        i.set_value(&s);
+                        cx.notify();
+                    });
+                    t.check_key(cx);
+                })
+                .ok();
             }
         })
         .detach();
