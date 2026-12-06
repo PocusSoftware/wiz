@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use wiz_core::Error;
-use wiz_core::config::{AuthMethod, Host, Protocol, parse_target};
+use wiz_core::config::{AuthMethod, Config, Host, Protocol, parse_target};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
-use wiz_core::secrets::{self, Kind, Secret, Store};
+use wiz_core::secrets::{self, DataKey, Kind, Secret, Store};
 use wiz_core::session::{Connection, Credentials};
 
 struct TrustAll;
@@ -17,10 +17,17 @@ impl TrustPrompt for TrustAll {
     }
 }
 
+/// One key for the whole file, so verifiers made apart read each other's host keys.
+fn names() -> DataKey {
+    static NAMES: std::sync::OnceLock<DataKey> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| DataKey::generate().unwrap()).clone()
+}
+
 fn verifier(dir: &std::path::Path) -> HostKeyVerifier {
     HostKeyVerifier {
-        known_hosts: dir.join("known_hosts"),
+        known_hosts: dir.join("host_keys"),
         prompt: Arc::new(TrustAll),
+        names: names(),
     }
 }
 
@@ -65,10 +72,25 @@ async fn secret_store_flow() {
         Err(Error::Locked)
     ));
     assert!(matches!(Credentials::from_store(&host), Err(Error::Locked)));
+    assert!(matches!(DataKey::load(dir.path()), Err(Error::Locked)));
 
     // First unlock creates the file.
     secrets::unlock("first-master").unwrap();
     assert!(secrets::file_exists() && secrets::ready());
+
+    // The data key is made once, kept in the secrets file, and tied to this folder by the
+    // hosts file it encrypts. Another folder gets its own.
+    let hosts = dir.path().join("hosts.enc");
+    let key = DataKey::load(dir.path()).unwrap();
+    Config::load(&hosts, &key).unwrap();
+    assert_eq!(DataKey::load(dir.path()).unwrap().account(), key.account());
+    assert_eq!(DataKey::current().unwrap().account(), key.account());
+    let text = std::fs::read_to_string(dir.path().join("secrets.toml")).unwrap();
+    assert!(text.contains("version = 2") && text.contains(&key.account()));
+    let other = tempfile::tempdir().unwrap();
+    let other_key = DataKey::load(other.path()).unwrap();
+    assert_ne!(other_key.account(), key.account());
+    secrets::delete(Kind::DataKey, &other_key.account()).unwrap();
     secrets::set(Kind::Password, &acct, "hunter2").unwrap();
     let text = std::fs::read_to_string(dir.path().join("secrets.toml")).unwrap();
     assert!(!text.contains("hunter2"));
@@ -105,6 +127,8 @@ async fn secret_store_flow() {
             .as_deref(),
         Some("hunter2")
     );
+    assert_eq!(DataKey::load(dir.path()).unwrap().account(), key.account());
+    Config::load(&hosts, &key).unwrap();
 
     // Delete.
     secrets::set(Kind::KeyPassphrase, "x@y:22", "pp").unwrap();
@@ -114,6 +138,19 @@ async fn secret_store_flow() {
             .unwrap()
             .is_none()
     );
+
+    // A file whose key is gone stays as it is: no new key, nothing written.
+    let saved = secrets::get(Kind::DataKey, &key.account())
+        .unwrap()
+        .unwrap();
+    secrets::delete(Kind::DataKey, &key.account()).unwrap();
+    let before = std::fs::read(&hosts).unwrap();
+    assert!(DataKey::load(dir.path()).is_err());
+    assert_eq!(std::fs::read(&hosts).unwrap(), before);
+    let text = std::fs::read_to_string(dir.path().join("secrets.toml")).unwrap();
+    assert!(!text.contains("datakey"));
+    secrets::set(Kind::DataKey, &key.account(), &saved.reveal()).unwrap();
+    assert_eq!(DataKey::load(dir.path()).unwrap().account(), key.account());
 
     if !docker {
         eprintln!("Keychain and SSH steps skipped (set WIZ_DOCKER_TESTS=1)");
@@ -148,12 +185,24 @@ async fn secret_store_flow() {
     {
         let temp = format!("migrate-{}@localhost:1", std::process::id());
         secrets::set(Kind::Password, &temp, "moved").unwrap();
-        let accounts = vec![temp.clone()];
+        let accounts = vec![temp.clone(), key.account()];
         assert_eq!(
             secrets::migrate(&accounts, Store::File, Store::Keychain).unwrap(),
-            1
+            2
         );
         assert!(secrets::get(Kind::Password, &temp).unwrap().is_none());
+        // The setting still names the file: the key is found in the Keychain and moved back.
+        assert_eq!(DataKey::load(dir.path()).unwrap().account(), key.account());
+        assert!(
+            secrets::get(Kind::DataKey, &key.account())
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            secrets::keychain::get(Kind::DataKey, &key.account())
+                .unwrap()
+                .is_none()
+        );
         secrets::set_store(Store::Keychain);
         assert_eq!(
             secrets::get(Kind::Password, &temp)
@@ -162,9 +211,10 @@ async fn secret_store_flow() {
                 .as_deref(),
             Some("moved")
         );
+        assert_eq!(DataKey::load(dir.path()).unwrap().account(), key.account());
         assert_eq!(
             secrets::migrate(&accounts, Store::Keychain, Store::File).unwrap(),
-            1
+            2
         );
         assert!(secrets::get(Kind::Password, &temp).unwrap().is_none());
         secrets::set_store(Store::File);

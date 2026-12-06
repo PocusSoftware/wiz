@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use wiz_core::config::{AuthMethod, Host, Protocol};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
-use wiz_core::secrets::Secret;
+use wiz_core::secrets::{DataKey, Secret};
 use wiz_core::session::{Connection, Credentials, ShellEvent, ShellInput};
 
 fn stty(args: &[&str]) -> Option<String> {
@@ -96,6 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let verifier = HostKeyVerifier {
         known_hosts: HostKeyVerifier::default_path()?,
         prompt: Arc::new(Tofu),
+        names: DataKey::load(&wiz_core::config_dir()?)?,
     };
     let conn = Connection::connect(&host, &creds, verifier).await?;
     let (cols, rows) = size();

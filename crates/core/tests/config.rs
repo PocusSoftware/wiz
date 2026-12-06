@@ -4,6 +4,7 @@ use wiz_core::config::{
     Appearance, AuthMethod, Config, Contrast, Host, Protocol, Settings, WindowControls,
     parse_target,
 };
+use wiz_core::secrets::DataKey;
 
 #[test]
 fn settings_defaults_and_roundtrip() {
@@ -149,9 +150,11 @@ fn roundtrip() {
     assert!(!s.contains("forward_agent = false"));
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("hosts.toml");
-    cfg.save(&path).unwrap();
-    assert_eq!(Config::load(&path).unwrap().hosts, cfg.hosts);
+    let path = dir.path().join("hosts.enc");
+    let key = DataKey::generate().unwrap();
+    cfg.save(&path, &key).unwrap();
+    assert_eq!(Config::load(&path, &key).unwrap().hosts, cfg.hosts);
+    assert!(Config::load(&path, &DataKey::generate().unwrap()).is_err());
     // It lists hosts and users, so only the owner may read it.
     #[cfg(unix)]
     {
@@ -420,8 +423,10 @@ fn parse_targets() {
 fn snippets_roundtrip_and_validate() {
     use wiz_core::config::{Snippet, Snippets};
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("snippets.toml");
-    assert!(Snippets::load(&path).unwrap().items.is_empty());
+    let path = dir.path().join("snippets.enc");
+    let key = DataKey::generate().unwrap();
+    assert!(Snippets::load(&path, &key).unwrap().items.is_empty());
+    assert!(path.exists());
 
     let s = Snippets {
         items: vec![Snippet {
@@ -429,8 +434,10 @@ fn snippets_roundtrip_and_validate() {
             command: "df -h\ndu -sh *".into(),
         }],
     };
-    s.save(&path).unwrap();
-    assert_eq!(Snippets::load(&path).unwrap().items, s.items);
+    s.save(&path, &key).unwrap();
+    assert_eq!(Snippets::load(&path, &key).unwrap().items, s.items);
+    let text = std::fs::read(&path).unwrap();
+    assert!(!text.windows(4).any(|w| w == b"Disk"));
 
     let check = |name: &str, command: &str| {
         Snippet {
@@ -446,4 +453,53 @@ fn snippets_roundtrip_and_validate() {
     // Ctrl+C and Escape would act as keystrokes in the shell, not text.
     assert!(check("Disk", "ls\x03").is_err());
     assert!(check("Disk", "ls\x1b[A").is_err());
+}
+
+#[test]
+fn plaintext_hosts_are_encrypted_once_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hosts.enc");
+    let legacy = dir.path().join("hosts.toml");
+    let host = |name: &str| Host {
+        name: name.into(),
+        host: format!("{name}.example"),
+        port: 22,
+        user: "root".into(),
+        protocol: Protocol::Ssh,
+        domain: None,
+        group: None,
+        pinned: false,
+        jump: None,
+        os: None,
+        logo: None,
+        tags: vec![],
+        startup: None,
+        forward_agent: false,
+        forward_x11: false,
+        forwards: vec![],
+        auth: AuthMethod::Password,
+    };
+    let write_legacy = |hosts: Vec<Host>| {
+        std::fs::write(&legacy, toml::to_string(&Config { hosts }).unwrap()).unwrap();
+    };
+    write_legacy(vec![host("web")]);
+    std::fs::write(dir.path().join("hosts.toml.bak"), "old").unwrap();
+
+    // A key that can't open the file it would add to leaves everything as it was.
+    let key = DataKey::generate().unwrap();
+    Config { hosts: vec![] }.save(&path, &key).unwrap();
+    assert!(Config::load(&path, &DataKey::generate().unwrap()).is_err());
+    assert!(legacy.exists());
+
+    let cfg = Config::load(&path, &key).unwrap();
+    assert_eq!(cfg.hosts, vec![host("web")]);
+    assert!(!legacy.exists() && !dir.path().join("hosts.toml.bak").exists());
+    let sealed = std::fs::read(&path).unwrap();
+    assert!(!sealed.windows(7).any(|w| w == b"example"));
+
+    // An older Wiz added a host meanwhile: it joins the saved ones, nothing doubles.
+    write_legacy(vec![host("web"), host("db")]);
+    let cfg = Config::load(&path, &key).unwrap();
+    assert_eq!(cfg.hosts, vec![host("web"), host("db")]);
+    assert!(!legacy.exists());
 }

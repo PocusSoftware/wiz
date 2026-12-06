@@ -16,6 +16,7 @@ fn service(kind: Kind) -> String {
     match kind {
         Kind::Password => format!("{}.password", crate::APP_ID),
         Kind::KeyPassphrase => format!("{}.passphrase", crate::APP_ID),
+        Kind::DataKey => format!("{}.datakey", crate::APP_ID),
     }
 }
 

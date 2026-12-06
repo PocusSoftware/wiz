@@ -166,8 +166,9 @@ async fn login(
         auth: AuthMethod::Password,
     };
     let verifier = HostKeyVerifier {
-        known_hosts: dir.path().join("known_hosts"),
+        known_hosts: dir.path().join("host_keys"),
         prompt: Arc::new(TrustAll),
+        names: wiz_core::secrets::DataKey::generate().unwrap(),
     };
     let options = Options {
         prompt: prompt.map(|p| p as Arc<dyn AuthPrompt>),

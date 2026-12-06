@@ -9,6 +9,9 @@ impl Workspace {
     /// Save the terminal tabs for the next launch. Quick connect panes are left out: their
     /// password is not kept, so they could not reconnect.
     pub(super) fn save_for_restart(&self, cx: &App) {
+        let HostsState::Ready(key) = &self.hosts_state else {
+            return;
+        };
         let known = |a: &str| a.is_empty() || self.cfg.hosts.iter().any(|h| h.account() == a);
         let mut snapshot = Snapshot::default();
         let mut groups = Vec::new();
@@ -58,13 +61,16 @@ impl Workspace {
             });
         }
         if !snapshot.tabs.is_empty() {
-            let _ = saved::save(&snapshot);
+            let _ = saved::save(&snapshot, key);
         }
     }
 
     /// Show the terminals saved before a restart, with their content, and reconnect each.
     pub(super) fn restore_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(snapshot) = saved::take() else {
+        let HostsState::Ready(key) = &self.hosts_state else {
+            return;
+        };
+        let Some(snapshot) = saved::take(key) else {
             return;
         };
         let mut views = Vec::new();

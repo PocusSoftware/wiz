@@ -18,8 +18,9 @@ use zeroize::Zeroizing;
 use super::{Kind, NONCE_LEN, Secret, random};
 use crate::{Error, Result};
 
-/// Format version: Argon2id key, AES-256-GCM entries.
-const VERSION: u32 = 1;
+/// Format version: Argon2id key, AES-256-GCM entries. Version 2 may hold a data key, so an
+/// older Wiz, which would drop that entry when it saves, refuses the file instead.
+const VERSION: u32 = 2;
 const SALT_LEN: usize = 32;
 /// Encrypted at creation and checked on unlock, so a wrong master password is caught even
 /// when the file holds no secrets yet.
@@ -59,6 +60,7 @@ fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Password => "password",
         Kind::KeyPassphrase => "passphrase",
+        Kind::DataKey => "datakey",
     }
 }
 
@@ -119,8 +121,8 @@ impl Vault {
     /// Open an existing file. A wrong password gives `Error::WrongMasterPassword`.
     pub fn unlock(path: &Path, master: &str) -> Result<Self> {
         let text = std::fs::read_to_string(path)?;
-        let file: File = toml::from_str(&text).map_err(|e| Error::Vault(e.to_string()))?;
-        if file.version != VERSION {
+        let mut file: File = toml::from_str(&text).map_err(|e| Error::Vault(e.to_string()))?;
+        if !(1..=VERSION).contains(&file.version) {
             return Err(Error::Vault("unsupported secrets file format".into()));
         }
         let (m, t, p) = MAX_COST;
@@ -133,6 +135,7 @@ impl Vault {
             .decode(&file.salt)
             .map_err(|e| Error::Vault(e.to_string()))?;
         let key = derive(master, &salt, file.m_cost, file.t_cost, file.p_cost)?;
+        file.version = VERSION;
         let v = Self {
             path: path.to_path_buf(),
             file,
@@ -175,8 +178,8 @@ impl Vault {
             .map_err(|_| Error::Vault("a secret could not be decrypted (file damaged?)".into()))
     }
 
-    fn aad(kind: Kind, account: &str) -> Vec<u8> {
-        format!("{}\n{account}", kind_name(kind)).into_bytes()
+    fn aad(kind: &str, account: &str) -> Vec<u8> {
+        format!("{kind}\n{account}").into_bytes()
     }
 
     pub fn get(&self, kind: Kind, account: &str) -> Result<Option<Secret>> {
@@ -188,14 +191,14 @@ impl Vault {
         else {
             return Ok(None);
         };
-        let plain = self.open(&e.value, &Self::aad(kind, account))?;
+        let plain = self.open(&e.value, &Self::aad(kind_name(kind), account))?;
         let text =
             std::str::from_utf8(&plain).map_err(|_| Error::Vault("secret is not text".into()))?;
         Secret::new(text).map(Some)
     }
 
     pub fn set(&mut self, kind: Kind, account: &str, secret: &str) -> Result<()> {
-        let value = self.seal(secret.as_bytes(), &Self::aad(kind, account))?;
+        let value = self.seal(secret.as_bytes(), &Self::aad(kind_name(kind), account))?;
         let entry = Entry {
             kind: kind_name(kind).into(),
             account: account.into(),
@@ -231,15 +234,10 @@ impl Vault {
         }
         let mut plain = Vec::new();
         for e in &self.file.secrets {
-            let kind = if e.kind == "password" {
-                Kind::Password
-            } else {
-                Kind::KeyPassphrase
-            };
             plain.push((
-                kind,
+                e.kind.clone(),
                 e.account.clone(),
-                self.open(&e.value, &Self::aad(kind, &e.account))?,
+                self.open(&e.value, &Self::aad(&e.kind, &e.account))?,
             ));
         }
         let salt = random::<SALT_LEN>()?;
@@ -250,8 +248,8 @@ impl Vault {
         let mut secrets = Vec::new();
         for (kind, account, p) in plain {
             secrets.push(Entry {
-                kind: kind_name(kind).into(),
-                value: self.seal(&p, &Self::aad(kind, &account))?,
+                value: self.seal(&p, &Self::aad(&kind, &account))?,
+                kind,
                 account,
             });
         }

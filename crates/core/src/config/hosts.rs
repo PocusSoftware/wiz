@@ -1,11 +1,13 @@
-//! Saved hosts (`hosts.toml`): who to connect to and how, never the secrets themselves.
+//! Saved hosts (`hosts.enc`, encrypted with the data key): who to connect to and how, never
+//! the secrets themselves.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::Forward;
-use crate::{Error, Result};
+use crate::Result;
+use crate::secrets::DataKey;
 
 /// How a host authenticates. Secrets never live here, only in the secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,19 +276,22 @@ impl Config {
     }
 
     pub fn default_path() -> Result<PathBuf> {
-        Ok(crate::config_dir()?.join("hosts.toml"))
+        Ok(crate::config_dir()?.join("hosts.enc"))
     }
 
-    pub fn load(path: &Path) -> Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(s) => toml::from_str(&s).map_err(|e| Error::Config(e.to_string())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e.into()),
-        }
+    /// The hosts encrypted with `key`. Hosts in a plaintext `hosts.toml` beside it (left by
+    /// an older Wiz) are added unless their account is already saved, then that file goes.
+    pub fn load(path: &Path, key: &DataKey) -> Result<Self> {
+        super::sealed::load(path, "hosts", key, |cfg: &mut Self, old: Self| {
+            for h in old.hosts {
+                if !cfg.hosts.iter().any(|c| c.account() == h.account()) {
+                    cfg.hosts.push(h);
+                }
+            }
+        })
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let s = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
-        crate::write_private(path, s.as_bytes())
+    pub fn save(&self, path: &Path, key: &DataKey) -> Result<()> {
+        super::sealed::save(path, "hosts", key, self)
     }
 }

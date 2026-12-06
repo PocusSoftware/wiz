@@ -395,8 +395,9 @@ mod tests {
             auth: AuthMethod::Password,
         };
         let verifier = HostKeyVerifier {
-            known_hosts: tmp.join("known_hosts"),
+            known_hosts: tmp.join("host_keys"),
             prompt: Arc::new(TrustAll),
+            names: crate::secrets::DataKey::generate().unwrap(),
         };
         let conn = Arc::new(
             Connection::connect(

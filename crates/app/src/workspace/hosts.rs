@@ -1,8 +1,62 @@
-//! Adding, editing, pinning and deleting hosts.
+//! Reading, adding, editing, pinning and deleting hosts.
 
 use super::*;
 
 impl Workspace {
+    /// Read the saved hosts off the UI thread, since the key may come from the Keychain. A
+    /// locked secrets file asks for the master password first. The plaintext files of an
+    /// older Wiz are encrypted now too, not when first used.
+    pub(super) fn load_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hosts_state = HostsState::Loading;
+        let path = self.cfg_path.clone();
+        let task = cx.background_spawn(async move {
+            let key = DataKey::load(&wiz_core::config_dir()?)?;
+            let cfg = Config::load(&path, &key)?;
+            let others = wiz_core::config::Snippets::default_path()
+                .and_then(|p| wiz_core::config::Snippets::load(&p, &key))
+                .and_then(|_| {
+                    HostKeyVerifier::take_in_legacy(&HostKeyVerifier::default_path()?, &key)
+                })
+                .and_then(|()| CertVerifier::take_in_legacy(&CertVerifier::default_path()?, &key));
+            Ok::<_, wiz_core::Error>((key, cfg, others))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let r = task.await;
+            this.update_in(cx, |t, window, cx| t.hosts_loaded(r, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn hosts_loaded(
+        &mut self,
+        r: wiz_core::Result<(DataKey, Config, wiz_core::Result<()>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match r {
+            Ok((key, cfg, others)) => {
+                self.cfg = cfg;
+                self.hosts_state = HostsState::Ready(key);
+                if let Err(e) = others {
+                    self.set_status(format!("Could not encrypt the older files: {e}"), true);
+                }
+                self.refresh_tokens(cx);
+                // Terminals open before an update's restart come back now.
+                self.restore_saved(window, cx);
+            }
+            Err(wiz_core::Error::Locked) => {
+                self.hosts_state = HostsState::Locked;
+                self.with_secrets(Self::load_hosts, window, cx);
+            }
+            Err(e) => {
+                self.hosts_state = HostsState::Failed;
+                self.set_status(format!("Could not read hosts: {e}"), true);
+            }
+        }
+        cx.notify();
+    }
+
     /// Add or edit a host. Saving touches secrets, so a locked secrets file is unlocked first.
     pub(super) fn open_form(
         &mut self,

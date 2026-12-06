@@ -668,8 +668,9 @@ mod tests {
             passphrase: None,
         };
         let verifier = HostKeyVerifier {
-            known_hosts: dir.path().join("known_hosts"),
+            known_hosts: dir.path().join("host_keys"),
             prompt: Arc::new(TrustAll),
+            names: secrets::DataKey::generate().unwrap(),
         };
         let conn = runtime::rt()
             .block_on(Connection::connect(&host, &creds, verifier))
@@ -696,8 +697,9 @@ mod tests {
             }),
             via: None,
             certs: CertVerifier {
-                path: dir.path().join("rdp_known_hosts"),
+                path: dir.path().join("rdp_certificates"),
                 prompt: Arc::new(TrustAll),
+                names: secrets::DataKey::generate().unwrap(),
             },
         };
         let (tx, rx) = mpsc::channel(64);

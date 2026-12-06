@@ -33,7 +33,9 @@ pub enum Error {
     NoCredentials(String),
     #[error("key is encrypted, passphrase required")]
     PassphraseRequired,
-    #[error("host key for {host}:{port} changed (known_hosts line {line}), refusing to connect")]
+    #[error(
+        "host key for {host}:{port} changed (line {line} of the remembered host keys), refusing to connect"
+    )]
     HostKeyChanged {
         host: String,
         port: u16,

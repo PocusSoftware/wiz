@@ -64,15 +64,22 @@ fn platform_config_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Write `bytes` to `path` through a temp file and a rename, so a crash never leaves it half
-/// written. Owner-only (mode 0600 on unix; on Windows the per-user config folder already keeps
-/// other users out): even files without secrets list hosts and users.
+/// written. Owner-only (mode 0600 in a 0700 folder on unix; on Windows the per-user config
+/// folder already keeps other users out).
 pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(parent, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
+    // A temp file left by a crash would keep its mode: the one below applies only to new files.
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]

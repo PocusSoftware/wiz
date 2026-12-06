@@ -1,10 +1,12 @@
-//! Saved snippets (`snippets.toml`): named commands to paste into a terminal.
+//! Saved snippets (`snippets.enc`, encrypted with the data key): named commands to paste
+//! into a terminal.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::Result;
+use crate::secrets::DataKey;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snippet {
@@ -45,19 +47,21 @@ pub struct Snippets {
 
 impl Snippets {
     pub fn default_path() -> Result<PathBuf> {
-        Ok(crate::config_dir()?.join("snippets.toml"))
+        Ok(crate::config_dir()?.join("snippets.enc"))
     }
 
-    pub fn load(path: &Path) -> Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(s) => toml::from_str(&s).map_err(|e| Error::Config(e.to_string())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e.into()),
-        }
+    /// The snippets encrypted with `key`, taking in a plaintext `snippets.toml` beside it.
+    pub fn load(path: &Path, key: &DataKey) -> Result<Self> {
+        super::sealed::load(path, "snippets", key, |list: &mut Self, old: Self| {
+            for s in old.items {
+                if !list.items.contains(&s) {
+                    list.items.push(s);
+                }
+            }
+        })
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let s = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
-        crate::write_private(path, s.as_bytes())
+    pub fn save(&self, path: &Path, key: &DataKey) -> Result<()> {
+        super::sealed::save(path, "snippets", key, self)
     }
 }

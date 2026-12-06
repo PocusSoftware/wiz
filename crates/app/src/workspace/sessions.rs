@@ -217,16 +217,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(names) = self.data_key() else {
+            return;
+        };
         let attempt = self.next_pending;
         self.next_pending += 1;
         let certs = CertVerifier {
-            path: CertVerifier::default_path().unwrap_or_else(|_| PathBuf::from("rdp_known_hosts")),
+            path: CertVerifier::default_path()
+                .unwrap_or_else(|_| PathBuf::from("rdp_certificates")),
             prompt: Arc::new(GuiPrompt {
                 attempt,
                 proof: Proof::Certificate,
                 tx: self.trust_tx.clone(),
                 prompting: Arc::default(),
             }),
+            names,
         };
         let source = DesktopSource::Rdp {
             host: Box::new(host.clone()),

@@ -5,6 +5,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px,
 };
 use wiz_core::config::{Snippet, Snippets};
+use wiz_core::secrets::DataKey;
 
 use crate::privacy;
 use crate::theme::*;
@@ -54,13 +55,14 @@ fn matching(items: &[Snippet], query: &str) -> Vec<usize> {
 
 impl SnippetPicker {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (items, error) = match Snippets::default_path().and_then(|p| Snippets::load(&p)) {
-            Ok(s) => (s.items, None),
-            Err(e) => (
-                Vec::new(),
-                Some(format!("Could not read snippets: {e}").into()),
-            ),
-        };
+        let (items, error) =
+            match Snippets::default_path().and_then(|p| Snippets::load(&p, &DataKey::current()?)) {
+                Ok(s) => (s.items, None),
+                Err(e) => (
+                    Vec::new(),
+                    Some(format!("Could not read snippets: {e}").into()),
+                ),
+            };
         let filter = cx.new(|cx| TextInput::new("Search snippets", false, cx));
         cx.subscribe(&filter, |t, _, _: &InputEvent, cx| {
             t.selected = 0;
@@ -151,7 +153,7 @@ impl SnippetPicker {
 
     fn store(&mut self, items: Vec<Snippet>, window: &mut Window, cx: &mut Context<Self>) {
         let list = Snippets { items };
-        if let Err(e) = Snippets::default_path().and_then(|p| list.save(&p)) {
+        if let Err(e) = Snippets::default_path().and_then(|p| list.save(&p, &DataKey::current()?)) {
             self.error = Some(format!("Could not save snippets: {e}").into());
             cx.notify();
             return;
@@ -385,9 +387,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: tests touching the environment hold GLOBALS, nothing else reads it meanwhile.
         unsafe { std::env::set_var("WIZ_CONFIG_DIR", dir.path()) };
+        let key = crate::testing::open_secrets();
         let items = vec![snip("Disk usage", "df -h"), snip("Logs", "journalctl -f")];
         Snippets { items }
-            .save(&Snippets::default_path().unwrap())
+            .save(&Snippets::default_path().unwrap(), &key)
             .unwrap();
 
         let picker = cx.new(SnippetPicker::new);
@@ -416,6 +419,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: tests touching the environment hold GLOBALS, nothing else reads it meanwhile.
         unsafe { std::env::set_var("WIZ_CONFIG_DIR", dir.path()) };
+        let key = crate::testing::open_secrets();
 
         let (picker, cx) = cx.add_window_view(|_, cx| SnippetPicker::new(cx));
         picker.update_in(cx, |p, window, cx| {
@@ -426,7 +430,7 @@ mod tests {
             assert_eq!(p.form, None);
             assert_eq!(p.items, vec![snip("Disk usage", "df -h")]);
         });
-        let saved = Snippets::load(&Snippets::default_path().unwrap()).unwrap();
+        let saved = Snippets::load(&Snippets::default_path().unwrap(), &key).unwrap();
         assert_eq!(saved.items, vec![snip("Disk usage", "df -h")]);
     }
 
@@ -438,9 +442,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: tests touching the environment hold GLOBALS, nothing else reads it meanwhile.
         unsafe { std::env::set_var("WIZ_CONFIG_DIR", dir.path()) };
+        let key = crate::testing::open_secrets();
         let items = vec![snip("Disk usage", "df -h"), snip("Logs", "journalctl -f")];
         Snippets { items }
-            .save(&Snippets::default_path().unwrap())
+            .save(&Snippets::default_path().unwrap(), &key)
             .unwrap();
 
         let (picker, cx) = cx.add_window_view(|_, cx| SnippetPicker::new(cx));
@@ -455,7 +460,7 @@ mod tests {
             p.delete(window, cx);
             assert_eq!(p.form, None);
         });
-        let saved = Snippets::load(&Snippets::default_path().unwrap()).unwrap();
+        let saved = Snippets::load(&Snippets::default_path().unwrap(), &key).unwrap();
         assert_eq!(saved.items, vec![snip("Logs", "journalctl -fu ssh")]);
     }
 }

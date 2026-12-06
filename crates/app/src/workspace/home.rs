@@ -366,6 +366,28 @@ impl Workspace {
                 });
             }
         }
+        let note = match self.hosts_state {
+            HostsState::Locked => {
+                Some("The saved hosts are locked. Click to enter the master password.")
+            }
+            HostsState::Failed => Some(
+                "The saved hosts could not be read, and nothing was saved over them. Click to try again.",
+            ),
+            HostsState::Loading | HostsState::Ready(_) => None,
+        };
+        if let Some(note) = note {
+            rows.push(
+                div()
+                    .id("hosts-closed")
+                    .p_2()
+                    .text_color(c(palette().placeholder))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(palette().hover)))
+                    .on_click(cx.listener(|t, _, w, cx| t.load_hosts(w, cx)))
+                    .child(note)
+                    .into_any_element(),
+            );
+        }
         if sections.is_empty() && !query.is_empty() {
             rows.push(
                 div()

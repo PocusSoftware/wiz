@@ -53,6 +53,9 @@ impl Workspace {
                     if let Some(f) = then {
                         f(this, window, cx);
                     }
+                    if matches!(this.hosts_state, HostsState::Locked) {
+                        this.load_hosts(window, cx);
+                    }
                 }
                 this.settings_changed(cx);
             },
@@ -71,7 +74,17 @@ impl Workspace {
             return;
         }
         let go = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            let accounts: Vec<String> = this.cfg.hosts.iter().map(Host::account).collect();
+            // The data key moves with the passwords: left behind, the hosts can't be read.
+            let Some(key) = this.data_key() else {
+                return;
+            };
+            let accounts: Vec<String> = this
+                .cfg
+                .hosts
+                .iter()
+                .map(Host::account)
+                .chain([key.account()])
+                .collect();
             let r = if from == Store::File && !secrets::file_exists() {
                 Ok(0)
             } else {
@@ -88,7 +101,10 @@ impl Workspace {
                         ),
                         false,
                     ),
-                    Err(e) => this.set_status(format!("Could not save settings: {e}"), true),
+                    Err(e) => {
+                        let _ = secrets::migrate(&accounts, to, from);
+                        this.set_status(format!("Could not save settings: {e}"), true);
+                    }
                 },
                 Err(e) => {
                     let _ = secrets::migrate(&accounts, to, from);

@@ -83,8 +83,9 @@ async fn x11_reaches_the_local_server_with_the_real_cookie_only_when_asked() {
             &host,
             &Credentials::Password(Secret::new("hunter2").unwrap()),
             HostKeyVerifier {
-                known_hosts: dir.path().join("known_hosts"),
+                known_hosts: dir.path().join("host_keys"),
                 prompt: Arc::new(TrustAll),
+                names: wiz_core::secrets::DataKey::generate().unwrap(),
             },
         )
         .await

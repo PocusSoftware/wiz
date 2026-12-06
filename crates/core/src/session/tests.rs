@@ -132,8 +132,9 @@ mod agent_login {
             host: "127.0.0.1".into(),
             port: 2223,
             verifier: HostKeyVerifier {
-                known_hosts: dir.path().join("known_hosts"),
+                known_hosts: dir.path().join("host_keys"),
                 prompt: Arc::new(TrustAll),
+                names: secrets::DataKey::generate().unwrap(),
             },
             announced: None,
             forward_agent: false,
@@ -191,8 +192,9 @@ mod agent_login {
         let _turn = SOCKET.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let verifier = HostKeyVerifier {
-            known_hosts: dir.path().join("known_hosts"),
+            known_hosts: dir.path().join("host_keys"),
             prompt: Arc::new(TrustAll),
+            names: secrets::DataKey::generate().unwrap(),
         };
         let host = agent_host(false);
         let connect = |creds: Credentials| {
@@ -243,8 +245,9 @@ mod agent_login {
         set_agent_socket(Some(agent.socket.clone()));
         let dir = tempfile::tempdir().unwrap();
         let verifier = HostKeyVerifier {
-            known_hosts: dir.path().join("known_hosts"),
+            known_hosts: dir.path().join("host_keys"),
             prompt: Arc::new(TrustAll),
+            names: secrets::DataKey::generate().unwrap(),
         };
         for forward in [false, true] {
             let c =

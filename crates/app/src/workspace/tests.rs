@@ -72,11 +72,28 @@ fn setup() -> MutexGuard<'static, ()> {
     let dir = DIR.get_or_init(|| tempfile::tempdir().unwrap());
     // SAFETY: tests touching the environment hold GLOBALS, nothing else reads it meanwhile.
     unsafe { std::env::set_var("WIZ_CONFIG_DIR", dir.path()) };
-    for f in ["hosts.toml", "secrets.toml", "settings.toml", "known_hosts"] {
+    for f in [
+        "hosts.enc",
+        "hosts.toml",
+        "snippets.enc",
+        "restore.enc",
+        "secrets.toml",
+        "settings.toml",
+        "host_keys",
+        "rdp_certificates",
+        "snippets.toml",
+        "known_hosts",
+        "rdp_known_hosts",
+        "restore.json",
+    ] {
         let _ = std::fs::remove_file(dir.path().join(f));
     }
     secrets::lock();
-    crate::prefs::init(Settings::default());
+    crate::prefs::init(Settings {
+        secret_store: Some("file".into()),
+        ..Settings::default()
+    });
+    crate::testing::open_secrets();
     guard
 }
 
@@ -364,23 +381,44 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
 #[gpui::test]
 fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
     let _g = setup();
-    // A saved host, with passwords kept in a (not yet created) secrets file.
-    let host = test_host("tester");
-    Config {
-        hosts: vec![host.clone()],
-    }
-    .save(&Config::default_path().unwrap())
+    // An older Wiz's plaintext host list, and no secrets file yet to keep the key in.
+    secrets::lock();
+    let dir = DIR.get().unwrap().path();
+    std::fs::remove_file(dir.join("secrets.toml")).unwrap();
+    let legacy = dir.join("hosts.toml");
+    std::fs::write(
+        &legacy,
+        "[[host]]\nname = \"test\"\nhost = \"127.0.0.1\"\nport = 2222\nuser = \"tester\"\n\n[host.auth]\ntype = \"password\"\n",
+    )
     .unwrap();
-    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
+    let others = [
+        (
+            "snippets.toml",
+            "[[snippet]]\nname = \"Disk\"\ncommand = \"df -h\"\n",
+        ),
+        (
+            "known_hosts",
+            "[127.0.0.1]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICkaoUjGg2CaG300B1xs1rNSxHnhuRp64WA9JOvEdD7W\n",
+        ),
+        ("rdp_known_hosts", "[127.0.0.1]:3389 SHA256:abc\n"),
+        ("restore.json", "{}"),
+    ];
+    for (f, text) in others {
+        std::fs::write(dir.join(f), text).unwrap();
+    }
+    let host = test_host("tester");
     assert_eq!(secrets::store(), Store::File);
     let (root, cx) = open_root(cx);
 
-    // Opening the host first asks for a new master password.
-    root.update_in(cx, |r, w, cx| r.open_host(0, Open::Shell, w, cx));
+    // The hosts can't be read yet: launch asks for a new master password, the list stays
+    // empty, and nothing can be saved over the old file.
     assert!(
         root.read_with(cx, |r, _| matches!(r.overlay, Some(Overlay::Unlock(_)))
-            && r.pending.is_empty())
+            && matches!(r.hosts_state, HostsState::Locked)
+            && r.cfg.hosts.is_empty())
     );
+    root.update(cx, |r, cx| r.save_config(cx));
+    assert!(legacy.exists() && !dir.join("hosts.enc").exists());
     // Too short, or the two fields differ: nothing is created and the dialog stays.
     for (first, second) in [("short", "short"), ("longenough1", "longenough2")] {
         type_text(cx, first);
@@ -390,31 +428,30 @@ fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert!(root.read_with(cx, |r, _| matches!(r.overlay, Some(Overlay::Unlock(_)))));
         assert!(!secrets::file_exists());
-        // Escape cancels the open too; open again for a fresh dialog.
+        // Escape leaves the hosts locked; clicking the note asks again.
         cx.simulate_keystrokes("escape");
         assert!(
             root.read_with(cx, |r, _| !matches!(r.overlay, Some(Overlay::Unlock(_)))
-                && r.pending.is_empty())
+                && matches!(r.hosts_state, HostsState::Locked))
         );
-        root.update_in(cx, |r, w, cx| r.open_host(0, Open::Shell, w, cx));
+        root.update_in(cx, Workspace::load_hosts);
+        cx.run_until_parked();
     }
     type_text(cx, "masterpass1");
     cx.simulate_keystrokes("tab");
     type_text(cx, "masterpass1");
     cx.simulate_keystrokes("enter");
-    wait(cx, &root, "the unlock", |r, _| {
-        !matches!(r.overlay, Some(Overlay::Unlock(_)))
+    wait(cx, &root, "the hosts", |r, _| {
+        matches!(r.hosts_state, HostsState::Ready(_))
     });
     assert!(secrets::file_exists() && secrets::is_unlocked());
-    // The open went ahead after unlocking: no password saved yet, so it fails cleanly.
-    wait(cx, &root, "the missing password error", |r, _| {
-        r.pending.is_empty() && r.status.is_some()
-    });
-    assert!(
-        status(&root, cx).contains("no password"),
-        "{}",
-        status(&root, cx)
-    );
+    root.read_with(cx, |r, _| assert_eq!(r.cfg.hosts, vec![host.clone()]));
+    assert!(!legacy.exists() && dir.join("hosts.enc").exists());
+    for (f, _) in others {
+        assert!(!dir.join(f).exists(), "{f} is still there");
+    }
+    let tagged = std::fs::read_to_string(dir.join("host_keys")).unwrap();
+    assert!(tagged.contains("ssh-ed25519") && !tagged.contains("127.0.0.1"));
 
     let acct = host.account();
     secrets::set(Kind::Password, &acct, "hunter2").unwrap();
@@ -510,7 +547,7 @@ fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
         assert_eq!(secrets::store(), Store::Keychain);
         assert_eq!(crate::prefs::get().secret_store(), "keychain");
         assert!(
-            status(&root, cx).contains("Moved 1 secret."),
+            status(&root, cx).contains("Moved 2 secrets."),
             "{}",
             status(&root, cx)
         );
@@ -520,6 +557,12 @@ fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
                 .map(|s| s.reveal().to_string())
                 .as_deref(),
             Some("moveme")
+        );
+        let account = DataKey::current().unwrap().account();
+        assert!(
+            secrets::keychain::get(Kind::DataKey, &account)
+                .unwrap()
+                .is_some()
         );
         // Back to the file, locked first: it asks for the master password, then moves.
         secrets::lock();
@@ -538,6 +581,11 @@ fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
                 .unwrap()
                 .is_none()
         );
+        assert!(
+            secrets::keychain::get(Kind::DataKey, &account)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             secrets::get(Kind::Password, &tacct)
                 .unwrap()
@@ -551,8 +599,6 @@ fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quick_connect_save_as_host_stores_secret(cx: &mut TestAppContext) {
     let _g = setup();
-    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
-    secrets::unlock("masterpass1").unwrap();
     let (root, cx) = open_root(cx);
     let host = test_host("tester");
     let creds = Credentials::Password(Secret::new("hunter2").unwrap());
@@ -571,7 +617,11 @@ fn quick_connect_save_as_host_stores_secret(cx: &mut TestAppContext) {
             .as_deref(),
         Some("hunter2")
     );
-    let saved = Config::load(&Config::default_path().unwrap()).unwrap();
+    let saved = Config::load(
+        &Config::default_path().unwrap(),
+        &DataKey::current().unwrap(),
+    )
+    .unwrap();
     assert_eq!(saved.hosts, vec![host.clone()]);
     if docker() {
         wait(cx, &root, "the saved host's shell", |r, _| {
@@ -588,12 +638,10 @@ fn quick_connect_save_as_host_stores_secret(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn import_adds_new_hosts_and_keeps_passwords_out_of_hosts_toml(cx: &mut TestAppContext) {
+fn import_adds_new_hosts_and_keeps_passwords_out_of_the_hosts_file(cx: &mut TestAppContext) {
     use crate::dialogs::import::ImportEvent;
     use wiz_core::import::{Source, State, parse};
     let _g = setup();
-    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
-    secrets::unlock("masterpass1").unwrap();
     let (root, cx) = open_root(cx);
     let existing = test_host("tester");
     root.update(cx, |r, cx| {
@@ -629,8 +677,10 @@ fn import_adds_new_hosts_and_keeps_passwords_out_of_hosts_toml(cx: &mut TestAppC
             .as_deref(),
         Some("importpw1")
     );
-    let toml = std::fs::read_to_string(Config::default_path().unwrap()).unwrap();
-    assert!(toml.contains("new.lan") && !toml.contains("importpw1"));
+    let sealed = std::fs::read(Config::default_path().unwrap()).unwrap();
+    let plain = DataKey::current().unwrap().open("hosts", &sealed).unwrap();
+    let text = String::from_utf8_lossy(&plain);
+    assert!(text.contains("new.lan") && !text.contains("importpw1"));
 }
 
 #[gpui::test]
@@ -1678,7 +1728,6 @@ fn login_question_is_asked_and_answered(cx: &mut TestAppContext) {
 #[gpui::test]
 fn deleting_a_jump_host_lets_its_users_connect_directly(cx: &mut TestAppContext) {
     let _g = setup();
-    secrets::unlock("masterpass1").unwrap();
     let (root, cx) = open_root(cx);
     let bastion = test_host("jumper");
     let inner = Host {
@@ -1937,7 +1986,6 @@ fn hosts_page_click_picks_wide_and_opens_narrow(cx: &mut TestAppContext) {
 #[gpui::test]
 fn host_list_menus(cx: &mut TestAppContext) {
     let _g = setup();
-    secrets::unlock("masterpass1").unwrap();
     let (root, cx) = open_root(cx);
     root.update(cx, |r, cx| {
         r.cfg.hosts = vec![named("a", "a", None, false)];
@@ -2115,7 +2163,8 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
             collapsed: true,
         }],
     };
-    restore::save(&saved).unwrap();
+    let key = DataKey::current().unwrap();
+    restore::save(&saved, &key).unwrap();
     let (root, cx) = open_root(cx);
     let content = |root: &Entity<Workspace>, cx: &mut VisualTestContext| {
         root.read_with(cx, |r, cx| {
@@ -2134,7 +2183,7 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
         assert!(r.groups[0].collapsed);
         assert_eq!(r.tabs[1].group, Some(r.groups[0].id));
     });
-    assert_eq!(restore::take(), None, "read once");
+    assert_eq!(restore::take(&key), None, "read once");
     // The new local shell prints its prompt under the old content, which stays.
     for _ in 0..200 {
         let text = content(&root, cx);
@@ -2151,7 +2200,7 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
     assert!(!after.trim().is_empty(), "no shell attached: {text:?}");
 
     root.read_with(cx, Workspace::save_for_restart);
-    let again = restore::take().unwrap();
+    let again = restore::take(&key).unwrap();
     assert_eq!(again.tabs.len(), 2);
     assert_eq!(again.tabs[0].name.as_deref(), Some("build"));
     assert_eq!(again.tabs[1].group, Some(0));
@@ -2173,6 +2222,7 @@ fn stopping_a_desktop_asks_first_then_ends_it_on_the_server(cx: &mut TestAppCont
             let verifier = HostKeyVerifier {
                 known_hosts: dir,
                 prompt: Arc::new(TrustAll),
+                names: DataKey::current()?,
             };
             let c = Connection::connect(&test_host("tester"), &creds(), verifier).await?;
             wiz_core::desktop::stop(&c).await?;
@@ -2308,8 +2358,6 @@ fn rdp_host() -> Host {
 #[gpui::test]
 fn an_rdp_host_behind_a_jump_host_connects_only_the_jump_host(cx: &mut TestAppContext) {
     let _g = setup();
-    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
-    secrets::unlock("masterpass1").unwrap();
     let (root, cx) = open_root(cx);
     let jump = Host {
         auth: AuthMethod::Agent,
@@ -2354,8 +2402,6 @@ fn an_rdp_host_opens_its_desktop_directly_and_through_a_jump_host(cx: &mut TestA
         eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
         return;
     }
-    crate::prefs::update(|s| s.secret_store = Some("file".into())).unwrap();
-    secrets::unlock("masterpass1").unwrap();
     let jump = Host {
         port: 2225,
         ..test_host("tester")

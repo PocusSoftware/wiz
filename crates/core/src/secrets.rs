@@ -2,6 +2,7 @@
 //! encrypted secrets file (`vault`), chosen by the `secret_store` setting. Other systems
 //! have only the secrets file. Everything that reads or writes a secret goes through here.
 
+mod data_key;
 #[cfg(target_os = "macos")]
 pub mod keychain;
 mod sealed;
@@ -10,6 +11,7 @@ pub mod vault;
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use crate::{Error, Result, locked};
+pub use data_key::DataKey;
 pub use sealed::Secret;
 use vault::Vault;
 
@@ -27,6 +29,8 @@ fn random<const N: usize>() -> Result<[u8; N]> {
 pub enum Kind {
     Password,
     KeyPassphrase,
+    /// The `DataKey` of a config folder, under its id rather than a host's account.
+    DataKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,13 +180,14 @@ pub fn delete(kind: Kind, account: &str) -> Result<()> {
     delete_in(store(), kind, account)
 }
 
-/// Move the secrets of `accounts` from one store to the other. Each secret is written to
-/// the new store before it is removed from the old one, so a failure part way loses nothing.
-/// Returns how many secrets moved. The secrets file must be unlocked.
+/// Move the secrets of `accounts` (host accounts and the data key's) from one store to the
+/// other. Each secret is written to the new store before it is removed from the old one, so a
+/// failure part way loses nothing. Returns how many secrets moved. The secrets file must be
+/// unlocked.
 pub fn migrate(accounts: &[String], from: Store, to: Store) -> Result<usize> {
     let mut moved = 0;
     for account in accounts {
-        for kind in [Kind::Password, Kind::KeyPassphrase] {
+        for kind in [Kind::Password, Kind::KeyPassphrase, Kind::DataKey] {
             if let Some(s) = get_in(from, kind, account)? {
                 set_in(to, kind, account, &s.reveal())?;
                 delete_in(from, kind, account)?;

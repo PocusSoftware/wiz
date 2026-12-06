@@ -1,13 +1,14 @@
 //! The snippets page: add, edit and delete the commands the snippet picker pastes.
 
 use wiz_core::config::{Snippet, Snippets};
+use wiz_core::secrets::DataKey;
 
 use super::*;
 
 impl SettingsView {
     /// The saved snippets, or none (with the reason in `error`) when the file is unreadable.
     pub(super) fn load_snippets(&mut self) {
-        match Snippets::default_path().and_then(|p| Snippets::load(&p)) {
+        match Snippets::default_path().and_then(|p| Snippets::load(&p, &DataKey::current()?)) {
             Ok(s) => self.snippets = s.items,
             Err(e) => self.error = Some(format!("Could not read snippets: {e}").into()),
         }
@@ -19,7 +20,7 @@ impl SettingsView {
             items: self.snippets.clone(),
         };
         self.error = Snippets::default_path()
-            .and_then(|p| list.save(&p))
+            .and_then(|p| list.save(&p, &DataKey::current()?))
             .err()
             .map(|e| format!("Could not save snippets: {e}").into());
         cx.notify();
@@ -124,7 +125,7 @@ impl SettingsView {
             .flex_col()
             .child(
                 div().pt_2().text_xs().text_color(c(palette().placeholder)).child(format!(
-                    "Pick one with {} while a terminal is in front. It is pasted without Enter. For several lines, edit snippets.toml.",
+                    "Pick one with {} while a terminal is in front. It is pasted without Enter.",
                     crate::shortcuts::label("snippets")
                 )),
             )

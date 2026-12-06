@@ -4,8 +4,10 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::Result;
+use crate::secrets::DataKey;
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -45,20 +47,24 @@ pub struct Pane {
 }
 
 fn path() -> Result<PathBuf> {
-    Ok(crate::config_dir()?.join("restore.json"))
+    Ok(crate::config_dir()?.join("restore.enc"))
 }
 
 /// Save `snapshot` for the next launch. Terminal content can hold anything a server
-/// printed, so only the owner may read the file.
-pub fn save(snapshot: &Snapshot) -> Result<()> {
-    let json = serde_json::to_vec(snapshot).map_err(|e| crate::Error::Config(e.to_string()))?;
-    crate::write_private(&path()?, &json)
+/// printed, so it is encrypted with the data key.
+pub fn save(snapshot: &Snapshot, key: &DataKey) -> Result<()> {
+    let json = Zeroizing::new(
+        serde_json::to_vec(snapshot).map_err(|e| crate::Error::Config(e.to_string()))?,
+    );
+    crate::write_private(&path()?, &key.seal("restore", &json)?)
 }
 
-/// The saved snapshot, once: the file is deleted whether or not it could be read.
-pub fn take() -> Option<Snapshot> {
+/// The saved snapshot, once: the file is deleted whether or not it could be read, and so is
+/// the plaintext `restore.json` an older Wiz left.
+pub fn take(key: &DataKey) -> Option<Snapshot> {
     let path = path().ok()?;
+    let _ = std::fs::remove_file(path.with_extension("json"));
     let bytes = std::fs::read(&path).ok()?;
     let _ = std::fs::remove_file(&path);
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice(&key.open("restore", &bytes).ok()?).ok()
 }

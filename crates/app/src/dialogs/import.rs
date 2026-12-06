@@ -141,7 +141,7 @@ impl ImportDialog {
             (State::Invalid(why), _) => why.clone(),
             (State::New, Some((Kind::Password, _))) => "With password".into(),
             (State::New, Some((Kind::KeyPassphrase, _))) => "With key passphrase".into(),
-            (State::New, None) => String::new(),
+            (State::New, None | Some((Kind::DataKey, _))) => String::new(),
         };
         let address = format!(
             "{}@{}:{}",

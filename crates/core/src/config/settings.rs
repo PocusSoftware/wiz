@@ -53,7 +53,7 @@ pub enum Contrast {
     High,
 }
 
-/// Optional `settings.toml` next to `hosts.toml`. Every field is optional; the getters
+/// Optional `settings.toml` next to `hosts.enc`. Every field is optional; the getters
 /// below give the defaults.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Settings {

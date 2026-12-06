@@ -2,6 +2,7 @@
 
 mod forward;
 mod hosts;
+mod sealed;
 mod settings;
 mod snippets;
 mod target;

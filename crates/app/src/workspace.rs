@@ -46,7 +46,7 @@ use wiz_core::config::{AuthMethod, Config, Forward, Host, Protocol};
 use wiz_core::desktop::CertVerifier;
 use wiz_core::docker::{self, Backend};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
-use wiz_core::secrets::{self, Kind, Secret, Store};
+use wiz_core::secrets::{self, DataKey, Kind, Secret, Store};
 use wiz_core::session::{AuthPrompt, Connection, Credentials, Options, Question, Sig};
 
 use crate::dialogs::code::{CodeDialog, CodeEvent};
@@ -323,8 +323,20 @@ enum Overlay {
     },
 }
 
+/// Whether the saved hosts, which are encrypted, could be read yet.
+enum HostsState {
+    Loading,
+    /// The secrets file holding the key is locked.
+    Locked,
+    /// Unreadable: nothing is saved over it.
+    Failed,
+    /// Read with this key, which also saves them and names hosts in the known hosts files.
+    Ready(DataKey),
+}
+
 pub struct Workspace {
     cfg: Config,
+    hosts_state: HostsState,
     /// Hosts opened with quick connect (not saved), by account, with the credentials typed
     /// for them, so a dropped terminal can reconnect.
     quick: HashMap<String, (Host, Credentials)>,
@@ -434,33 +446,8 @@ impl Workspace {
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cfg_path = Config::default_path().unwrap_or_else(|_| PathBuf::from("hosts.toml"));
-        let mut status = None;
-        let cfg = match Config::load(&cfg_path) {
-            Ok(c) => c,
-            Err(e) => {
-                // Keep the unreadable file: the next save would otherwise overwrite it.
-                // Set without `set_status`, so this one stays until something replaces it.
-                let backup = cfg_path.with_extension("toml.bak");
-                let kept = std::fs::copy(&cfg_path, &backup).is_ok();
-                status = Some((
-                    format!(
-                        "Could not read hosts: {e}{}",
-                        if kept {
-                            format!(" (copy kept as {})", backup.display())
-                        } else {
-                            String::new()
-                        }
-                    )
-                    .into(),
-                    true,
-                ));
-                Config::default()
-            }
-        };
-        refresh_privacy_tokens(cfg.hosts.iter());
-        // Terminals open before an update's restart come back once the window is up.
-        cx.defer_in(window, Self::restore_saved);
+        let cfg_path = Config::default_path().unwrap_or_else(|_| PathBuf::from("hosts.enc"));
+        cx.defer_in(window, Self::load_hosts);
         let (trust_tx, mut trust_rx) = unbounded_channel::<TrustRequest>();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(req) = trust_rx.recv().await {
@@ -503,7 +490,8 @@ impl Workspace {
         .detach();
         Self {
             window: window.window_handle(),
-            cfg,
+            cfg: Config::default(),
+            hosts_state: HostsState::Loading,
             quick: HashMap::new(),
             overlay: None,
             under: None,
@@ -541,7 +529,7 @@ impl Workspace {
             code_tx,
             latency: None,
             stats: Vec::new(),
-            status,
+            status: None,
             status_seq: 0,
             status_timer: 0,
             focus: cx.focus_handle(),
@@ -623,9 +611,25 @@ impl Workspace {
 
     fn save_config(&mut self, cx: &mut App) {
         self.refresh_tokens(cx);
-        if let Err(e) = self.cfg.save(&self.cfg_path) {
+        let Some(key) = self.data_key() else {
+            return;
+        };
+        if let Err(e) = self.cfg.save(&self.cfg_path, &key) {
             self.set_status(format!("Could not save hosts: {e}"), true);
         }
+    }
+
+    /// The key the hosts were read with. Before they are, nothing that needs it goes ahead,
+    /// and the status line says why.
+    fn data_key(&mut self) -> Option<DataKey> {
+        if let HostsState::Ready(key) = &self.hosts_state {
+            return Some(key.clone());
+        }
+        self.set_status(
+            "The saved hosts are not open yet, so nothing was saved or opened.",
+            true,
+        );
+        None
     }
 
     /// Show the Settings page (a page like the hosts page, not a tab).

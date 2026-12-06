@@ -177,6 +177,9 @@ impl Workspace {
             );
             return;
         }
+        let Some(names) = self.data_key() else {
+            return;
+        };
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
         let id = self.next_pending;
         self.next_pending += 1;
@@ -194,13 +197,14 @@ impl Workspace {
         let prompting = Arc::new(AtomicBool::new(false));
         let verifier = HostKeyVerifier {
             known_hosts: HostKeyVerifier::default_path()
-                .unwrap_or_else(|_| PathBuf::from("known_hosts")),
+                .unwrap_or_else(|_| PathBuf::from("host_keys")),
             prompt: Arc::new(GuiPrompt {
                 attempt: id,
                 proof: Proof::HostKey,
                 tx: self.trust_tx.clone(),
                 prompting: prompting.clone(),
             }),
+            names,
         };
         // An automatic reconnect asks nothing: a one-time code can't be reused anyway.
         let prompt = (!matches!(what, Open::Reattach(_, _, false))).then(|| {
