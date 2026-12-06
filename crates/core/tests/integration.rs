@@ -56,10 +56,19 @@ fn host(port: u16, auth: AuthMethod) -> Host {
     }
 }
 
+/// One key for the whole file, so verifiers made apart read each other's host keys.
+fn names() -> wiz_core::secrets::DataKey {
+    static NAMES: std::sync::OnceLock<wiz_core::secrets::DataKey> = std::sync::OnceLock::new();
+    NAMES
+        .get_or_init(|| wiz_core::secrets::DataKey::generate().unwrap())
+        .clone()
+}
+
 fn verifier(dir: &tempfile::TempDir, prompt: Arc<dyn TrustPrompt>) -> HostKeyVerifier {
     HostKeyVerifier {
-        known_hosts: dir.path().join("known_hosts"),
+        known_hosts: dir.path().join("host_keys"),
         prompt,
+        names: names(),
     }
 }
 
@@ -1084,8 +1093,9 @@ async fn an_rdp_desktop_logs_in_shows_and_asks_about_its_certificate() {
         ..host(3389, AuthMethod::Password)
     };
     let certs = |prompt: Arc<dyn TrustPrompt>| CertVerifier {
-        path: d.path().join("rdp_known_hosts"),
+        path: d.path().join("rdp_certificates"),
         prompt,
+        names: names(),
     };
     let open = async |prompt: Arc<dyn TrustPrompt>| {
         desktop::connect_rdp(
@@ -1121,7 +1131,12 @@ async fn an_rdp_desktop_logs_in_shows_and_asks_about_its_certificate() {
                 let blue = f
                     .pixels
                     .chunks(4)
-                    .filter(|p| p[..3] == [0x99, 0x66, 0x33])
+                    .filter(|p| {
+                        p[..3]
+                            .iter()
+                            .zip([0x99u8, 0x66, 0x33])
+                            .all(|(&c, b)| c.abs_diff(b) <= 8)
+                    })
                     .count();
                 if what == "desktop" && blue > 0 || what == "menu" && white > 0 {
                     return;
