@@ -72,6 +72,7 @@ pub fn default_shortcut(id: &str) -> Option<&'static str> {
         "quick_connect" => "ctrl-shift-k",
         "snippets" => "ctrl-shift-j",
         "new_host" => "ctrl-shift-n",
+        "new_local" => "ctrl-n",
         "settings" => "ctrl-,",
         "close_tab" => "ctrl-shift-w",
         "help" => "f1",

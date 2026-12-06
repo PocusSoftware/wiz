@@ -1518,6 +1518,15 @@ fn a_local_terminal_opens_as_a_tab_and_beside_itself(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui::test]
+fn the_new_local_terminal_shortcut_opens_a_tab(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    cx.dispatch_action(NewLocalTerminal);
+    wait(cx, &root, "a local terminal tab", |r, _| r.tabs.len() == 1);
+}
+
+#[cfg(unix)]
+#[gpui::test]
 fn directional_splits_keep_their_arrangement(cx: &mut TestAppContext) {
     let _g = setup();
     let (root, cx) = open_root(cx);

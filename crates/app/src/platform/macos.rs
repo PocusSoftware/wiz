@@ -98,6 +98,7 @@ pub fn default_shortcut(id: &str) -> Option<&'static str> {
         "quick_connect" => "cmd-k",
         "snippets" => "cmd-j",
         "new_host" => "cmd-n",
+        "new_local" => "cmd-shift-n",
         "settings" => "cmd-,",
         "close_tab" => "cmd-w",
         "help" => "cmd-/",

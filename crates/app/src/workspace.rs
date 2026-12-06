@@ -77,6 +77,7 @@ actions!(
         NextTab,
         PrevTab,
         NewHost,
+        NewLocalTerminal,
         OpenSettings,
         SplitPane,
         SplitRight,
@@ -817,6 +818,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|t, a: &SelectTab, w, cx| t.select_tab(a.0, w, cx)))
             .on_action(cx.listener(|t, _: &NewHost, w, cx| t.open_form(None, w, cx)))
+            .on_action(
+                cx.listener(|t, _: &NewLocalTerminal, w, cx| t.open_local_shell(None, None, w, cx)),
+            )
             .on_action(cx.listener(|t, _: &QuickConnect, w, cx| t.open_quick(w, cx)))
             .on_action(cx.listener(|t, _: &Snippets, w, cx| t.open_snippets(w, cx)))
             .on_action(cx.listener(|t, _: &OpenSettings, w, cx| t.toggle_settings(w, cx)))

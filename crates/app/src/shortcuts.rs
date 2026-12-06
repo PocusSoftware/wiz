@@ -5,8 +5,8 @@ use gpui::{Action, App, KeyBinding, Keystroke};
 
 use crate::platform;
 use crate::workspace::{
-    CloseTab, FocusTabs, NewHost, NextPane, NextTab, OpenSettings, PrevPane, PrevTab, QuickConnect,
-    ShowHelp, Snippets, SplitMenu, SplitPane, TabMenu,
+    CloseTab, FocusTabs, NewHost, NewLocalTerminal, NextPane, NextTab, OpenSettings, PrevPane,
+    PrevTab, QuickConnect, ShowHelp, Snippets, SplitMenu, SplitPane, TabMenu,
 };
 
 /// Commands the user can rebind: id (the key in `settings.toml`) and the name shown.
@@ -22,6 +22,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("quick_connect", "Quick connect"),
     ("snippets", "Snippets"),
     ("new_host", "New host"),
+    ("new_local", "New local terminal"),
     ("settings", "Settings"),
     ("close_tab", "Close tab or pane"),
     ("help", "Keyboard shortcuts"),
@@ -42,7 +43,14 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ),
     (
         "App",
-        &["quick_connect", "snippets", "new_host", "settings", "help"],
+        &[
+            "quick_connect",
+            "snippets",
+            "new_host",
+            "new_local",
+            "settings",
+            "help",
+        ],
     ),
 ];
 
@@ -116,6 +124,7 @@ fn binding(id: &str, keys: &str, cx: &App) -> Option<KeyBinding> {
         "quick_connect" => Box::new(QuickConnect),
         "snippets" => Box::new(Snippets),
         "new_host" => Box::new(NewHost),
+        "new_local" => Box::new(NewLocalTerminal),
         "settings" => Box::new(OpenSettings),
         "close_tab" => Box::new(CloseTab),
         "help" => Box::new(ShowHelp),
