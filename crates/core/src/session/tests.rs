@@ -20,6 +20,21 @@ fn a_missing_agent_points_to_the_1password_switch() {
     );
 }
 
+#[test]
+fn the_client_offers_post_quantum_kex_aes_and_ecdsa() {
+    use russh::keys::{Algorithm, EcdsaCurve};
+    use russh::{cipher, kex};
+
+    let preferred = client::Config::default().preferred;
+    assert_eq!(preferred.kex.first(), Some(&kex::MLKEM768X25519_SHA256));
+    assert!(preferred.kex.contains(&kex::DH_GEX_SHA256));
+    assert!(preferred.cipher.contains(&cipher::AES_256_GCM));
+    assert!(preferred.cipher.contains(&cipher::AES_256_CTR));
+    assert!(preferred.key.contains(&Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP256
+    }));
+}
+
 /// Logging in through a throwaway ssh-agent against the docker key server (`docker/`).
 mod agent_login {
     use std::path::PathBuf;

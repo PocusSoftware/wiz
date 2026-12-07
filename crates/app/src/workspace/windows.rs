@@ -136,10 +136,16 @@ impl Workspace {
                 workspace
             },
         );
-        if let Err(e) = opened {
-            self.set_status(format!("Could not open a window: {e}"), true);
-            cx.notify();
-        }
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = opened.await {
+                this.update(cx, |this, cx| {
+                    this.set_status(format!("Could not open a window: {e}"), true);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     pub(super) fn move_to(

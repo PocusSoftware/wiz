@@ -205,7 +205,7 @@ fn main() {
         .detach();
 
         let bounds = Bounds::centered(None, size(px(1100.), px(700.)), cx);
-        cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..platform::window_options()
@@ -224,9 +224,15 @@ fn main() {
                 platform::on_window_open(window, &workspace, cx);
                 workspace
             },
-        )
-        .unwrap();
-        mark("window opened");
+        );
+        cx.spawn(async move |cx| match opened.await {
+            Ok(_) => mark("window opened"),
+            Err(e) => {
+                eprintln!("Could not open a window: {e}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         platform::on_launch(open_folders);
         cx.activate(true);
     });
