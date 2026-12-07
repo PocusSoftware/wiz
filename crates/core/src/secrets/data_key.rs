@@ -268,7 +268,7 @@ mod tests {
         let key = DataKey::generate().unwrap();
         let tag = key.host_tag("db.example", 22);
         assert_eq!(tag.len(), 64);
-        assert!(!tag.contains("db"));
+        assert!(!tag.contains("example"));
         assert_eq!(tag, key.host_tag("db.example", 22));
         assert_ne!(tag, key.host_tag("db.example", 2222));
         assert_ne!(tag, DataKey::generate().unwrap().host_tag("db.example", 22));
