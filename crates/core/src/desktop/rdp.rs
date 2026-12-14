@@ -14,15 +14,15 @@ use ironrdp_connector::connection_activation::{
 };
 use ironrdp_connector::sspi::generator::NetworkRequest;
 use ironrdp_connector::{
-    BitmapConfig, ClientConnector, Config, ConnectionOutcome, ConnectorError, ConnectorErrorKind,
-    ConnectorResult, Credentials, DesktopSize,
+    AudioPlaybackMode, BitmapConfig, ClientConnector, Config, ConnectionOutcome, ConnectorError,
+    ConnectorErrorKind, ConnectorResult, Credentials, DesktopSize,
 };
 use ironrdp_displaycontrol::client::DisplayControlClient;
 use ironrdp_dvc::DrdynvcClient;
 use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_input::Database;
 use ironrdp_pdu::WriteBuf;
-use ironrdp_pdu::gcc::{ConnectionType, KeyboardType};
+use ironrdp_pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
 use ironrdp_pdu::geometry::InclusiveRectangle;
 use ironrdp_pdu::rdp::capability_sets::{BitmapCodecs, MajorPlatformType, RailSupportLevel};
 use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
@@ -202,6 +202,10 @@ where
     })
 }
 
+#[expect(
+    deprecated,
+    reason = "`enable_audio_playback` has no default, `audio_playback_mode` overrides it"
+)]
 fn config(host: &Host, password: String, width: u16, height: u16, quality: Quality) -> Config {
     let (bitmap, performance_flags) = match quality {
         Quality::Full => (None, PerformanceFlags::default()),
@@ -210,6 +214,7 @@ fn config(host: &Host, password: String, width: u16, height: u16, quality: Quali
                 lossy_compression: true,
                 color_depth: 16,
                 codecs: BitmapCodecs(Vec::new()),
+                drawing_orders: false,
             }),
             PerformanceFlags::DISABLE_WALLPAPER
                 | PerformanceFlags::DISABLE_FULLWINDOWDRAG
@@ -255,6 +260,7 @@ fn config(host: &Host, password: String, width: u16, height: u16, quality: Quali
         request_data: None,
         // Servers without NLA (xrdp) log in with the password sent here.
         autologon: true,
+        audio_playback_mode: Some(AudioPlaybackMode::Disabled),
         enable_audio_playback: false,
         enable_audio_capture: false,
         performance_flags,
@@ -265,6 +271,7 @@ fn config(host: &Host, password: String, width: u16, height: u16, quality: Quali
         pointer_software_rendering: false,
         multitransport_flags: None,
         support_dyn_vc_gfx_protocol: false,
+        rdp_version: RdpVersion::V5_PLUS,
     }
 }
 
