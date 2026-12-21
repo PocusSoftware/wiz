@@ -140,18 +140,25 @@ where
         .to_vec();
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let mut framed = TokioFramed::new(tls);
-    let result = ironrdp_tokio::connect_finalize(
-        upgraded,
-        connector,
-        &mut framed,
-        &mut NtlmOnly,
-        host.host.clone().into(),
-        key,
-        None,
-    )
+    let server = host.host.clone().into();
+    let runtime = tokio::runtime::Handle::current();
+    let (framed, result) = tokio::task::spawn_blocking(move || {
+        let result = runtime.block_on(ironrdp_tokio::connect_finalize(
+            upgraded,
+            connector,
+            &mut framed,
+            &mut NtlmOnly,
+            server,
+            key,
+            None,
+        ));
+        (framed, result)
+    })
     .await
-    .and_then(ConnectionOutcome::into_connected)
-    .map_err(connector_err)?;
+    .map_err(|e| Error::Desktop(e.to_string()))?;
+    let result = result
+        .and_then(ConnectionOutcome::into_connected)
+        .map_err(connector_err)?;
     // The factory IronRDP returns keeps the password for as long as the session runs, and
     // logging in again after a reactivation never sends it.
     let activation = ConnectionActivationFactory::new(
@@ -263,9 +270,11 @@ fn config(host: &Host, password: String, width: u16, height: u16, quality: Quali
         audio_playback_mode: Some(AudioPlaybackMode::Disabled),
         enable_audio_playback: false,
         enable_audio_capture: false,
+        redirect_multiple_audio_devices: false,
         performance_flags,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
+        dynamic_time_zone: None,
         compression_type: None,
         enable_server_pointer: false,
         pointer_software_rendering: false,
