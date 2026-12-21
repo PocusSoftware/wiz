@@ -110,6 +110,8 @@ pub(super) fn sections() -> Vec<(&'static str, Vec<Row>)> {
             row("Search this folder", &[view_shortcut(false, "F")]),
             row("New folder", &[view_shortcut(true, "N")]),
             named("Rename", &["F2"]),
+            row("Copy files", &[view_shortcut(false, "C")]),
+            row("Paste files", &[view_shortcut(false, "V")]),
             named("Copy to the other side", &["F5"]),
             named("Delete", &["Delete"]),
         ],

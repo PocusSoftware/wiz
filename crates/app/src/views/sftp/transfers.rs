@@ -1,6 +1,17 @@
 //! Copying between the two panes: the queue, SFTP or rsync jobs, progress and the transfer bar.
 
+use std::sync::atomic::AtomicU64;
+
+use gpui::{ClipboardEntry, ClipboardItem};
+
 use super::*;
+
+static CLIPBOARD_ID: AtomicU64 = AtomicU64::new(0);
+
+pub(super) struct CopiedFiles {
+    item: ClipboardItem,
+    groups: Vec<(Origin, Vec<String>)>,
+}
 
 /// Why a copy must be refused: onto itself, or a folder into its own subtree.
 pub(super) fn self_copy_error(
@@ -53,27 +64,72 @@ impl SftpView {
         names: Vec<String>,
         cx: &mut Context<Self>,
     ) {
+        for (origin, names) in self.transfer_groups(from, names) {
+            self.begin_copy(origin, from.other(), names, cx);
+        }
+    }
+
+    fn transfer_groups(&self, from: Side, names: Vec<String>) -> Vec<(Origin, Vec<String>)> {
         let p = self.pane(from);
-        let (source, path) = (p.source.clone(), p.path.clone());
+        let (source, path) = (&p.source, &p.path);
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
         for name in names {
             let (sub, base) = name.rsplit_once('/').unwrap_or(("", &name));
             let dir = if sub.is_empty() {
                 path.clone()
             } else {
-                source.join(&path, sub)
+                source.join(path, sub)
             };
             match groups.iter_mut().find(|(d, _)| *d == dir) {
                 Some((_, v)) => v.push(base.to_string()),
                 None => groups.push((dir, vec![base.to_string()])),
             }
         }
-        for (dir, names) in groups {
-            let origin = Origin {
-                source: source.clone(),
-                dir,
-            };
-            self.begin_copy(origin, from.other(), names, cx);
+        groups
+            .into_iter()
+            .map(|(dir, names)| {
+                (
+                    Origin {
+                        source: source.clone(),
+                        dir,
+                    },
+                    names,
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn copy_files(&mut self, from: Side, cx: &mut Context<Self>) {
+        let names = self.pane(from).selected_names();
+        if names.is_empty() {
+            return;
+        }
+        let id = CLIPBOARD_ID.fetch_add(1, Ordering::Relaxed);
+        let item =
+            ClipboardItem::new_string_with_metadata(names.join("\n"), format!("wiz-sftp-{id}"));
+        cx.write_to_clipboard(item.clone());
+        self.copied = Some(CopiedFiles {
+            item,
+            groups: self.transfer_groups(from, names),
+        });
+    }
+
+    pub(super) fn paste_files(&mut self, to: Side, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        if let Some(copied) = &self.copied
+            && copied.item == item
+        {
+            for (origin, names) in copied.groups.clone() {
+                self.begin_copy(origin, to, names, cx);
+            }
+        } else {
+            for entry in item.into_entries() {
+                if let ClipboardEntry::ExternalPaths(paths) = entry {
+                    self.drop_paths(to, &paths.0, cx);
+                }
+            }
         }
     }
 
@@ -510,7 +566,7 @@ impl SftpView {
                     .child(
                         button(("t-rsync", id as usize), "Copy rsync command").on_click(
                             cx.listener(move |_, _, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(cmd.clone()))
+                                cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()))
                             }),
                         ),
                     )

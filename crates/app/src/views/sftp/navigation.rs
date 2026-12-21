@@ -215,6 +215,8 @@ impl SftpView {
             "f" if m.secondary(cx) => self.open_filter(side, window, cx),
             "f2" => self.ask_rename(side, window, cx),
             "f5" => self.begin_transfer(side, cx),
+            "c" if m.secondary(cx) => self.copy_files(side, cx),
+            "v" if m.secondary(cx) => self.paste_files(side, cx),
             "r" if m.secondary(cx) => self.refresh(side, cx),
             "a" if m.secondary(cx) => {
                 let p = self.pane_mut(side);

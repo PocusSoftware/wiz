@@ -438,6 +438,68 @@ fn dropped_paths_are_grouped_by_folder() {
 }
 
 #[gpui::test]
+fn copy_and_paste_files_remembers_the_source_folder(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let src = folder_with(&["one.txt", "two.txt"]);
+    let dst = tempfile::tempdir().unwrap();
+    let (view, cx) =
+        cx.add_window_view(|_, cx| SftpView::new(Source::Local, Source::Local, vec![], cx));
+    cx.simulate_resize(size(px(1000.), px(600.)));
+    let src_path = src.path().to_string_lossy().into_owned();
+    let dst_path = dst.path().to_string_lossy().into_owned();
+    view.update(cx, |v, cx| v.go(Side::Left, src_path, Nav::New, cx));
+    settle(cx, &view);
+    let focus = view.read_with(cx, |v, _| v.left.focus.clone());
+    view.update(cx, |v, _| {
+        v.left.selected = ["one.txt".into(), "two.txt".into()].into()
+    });
+    cx.update(|w, cx| w.focus(&focus, cx));
+    let is_mac = cx.update(|_, cx| cx.platform_info().is_mac());
+    press(cx, if is_mac { "cmd-c" } else { "ctrl-c" });
+    view.update(cx, |v, cx| v.go(Side::Left, dst_path, Nav::New, cx));
+    settle(cx, &view);
+    press(cx, if is_mac { "cmd-v" } else { "ctrl-v" });
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if dst.path().join("one.txt").exists() && dst.path().join("two.txt").exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("clipboard files were not copied");
+}
+
+#[gpui::test]
+fn paste_copies_files_from_the_system_clipboard(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let src = folder_with(&["one.txt"]);
+    let dst = tempfile::tempdir().unwrap();
+    let (view, cx) =
+        cx.add_window_view(|_, cx| SftpView::new(Source::Local, Source::Local, vec![], cx));
+    cx.simulate_resize(size(px(1000.), px(600.)));
+    let dst_path = dst.path().to_string_lossy().into_owned();
+    view.update(cx, |v, cx| v.go(Side::Right, dst_path, Nav::New, cx));
+    settle(cx, &view);
+    let focus = view.read_with(cx, |v, _| v.right.focus.clone());
+    cx.update(|w, cx| w.focus(&focus, cx));
+    cx.write_to_clipboard(gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::ExternalPaths(ExternalPaths(
+            [src.path().join("one.txt")].into_iter().collect(),
+        ))],
+    });
+    let is_mac = cx.update(|_, cx| cx.platform_info().is_mac());
+    press(cx, if is_mac { "cmd-v" } else { "ctrl-v" });
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if dst.path().join("one.txt").exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("system clipboard file was not copied");
+}
+
+#[gpui::test]
 fn files_dropped_from_another_app_are_copied_into_the_pane(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let src = tempfile::tempdir().unwrap();
