@@ -78,7 +78,7 @@ impl Workspace {
     }
 
     pub(super) fn set_tab_group(&mut self, id: u64, group: Option<u64>, cx: &mut Context<Self>) {
-        let Some(ix) = self.tabs.iter().position(|t| t.id == id) else {
+        let Some(ix) = self.tab_index(id) else {
             return;
         };
         self.reorder(id, cx, |tab, others| {
@@ -100,8 +100,7 @@ impl Workspace {
     }
 
     pub(super) fn new_group(&mut self, tab: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.next_tab;
-        self.next_tab += 1;
+        let id = self.allocate_id();
         let color = (0..COLORS.len())
             .min_by_key(|&c| self.groups.iter().filter(|g| g.color == c).count())
             .unwrap_or_default();
@@ -209,7 +208,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |t, ev: &MouseDownEvent, w, cx| {
-                    t.open_tab_menu(id, ev.position, w, cx)
+                    t.open_menu(Menu::Tab(id), ev.position, w, cx)
                 }),
             )
             .drag_over::<DraggedTab>(|s, _, _, _| s.bg(c(palette().active)))
@@ -247,13 +246,13 @@ impl Workspace {
                     .tooltip(crate::widgets::tip(COLOR_NAMES[i]))
                     .on_click(cx.listener(move |t, _, w, cx| {
                         t.set_group_color(id, i, cx);
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                     }))
             }));
         let items = [
             menu_row("tg-rename", "pencil", "Rename group", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    t.tab_menu = None;
+                    t.menu = None;
                     t.start_rename(id, w, cx);
                 }))
                 .into_any_element(),
@@ -273,13 +272,13 @@ impl Workspace {
             )
             .on_click(cx.listener(move |t, _, w, cx| {
                 t.toggle_group(id, cx);
-                t.close_tab_menu(w, cx);
+                t.close_menu(w, cx);
             }))
             .into_any_element(),
             menu_row("tg-ungroup", "ungroup", "Ungroup", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
                     t.ungroup(id, cx);
-                    t.close_tab_menu(w, cx);
+                    t.close_menu(w, cx);
                 }))
                 .into_any_element(),
             swatches.into_any_element(),
@@ -295,7 +294,7 @@ impl Workspace {
         let mut items = vec![
             menu_row("tm-group-new", "group", "Add to new group", "").on_click(cx.listener(
                 move |t, _, w, cx| {
-                    t.tab_menu = None;
+                    t.menu = None;
                     t.new_group(id, w, cx);
                 },
             )),
@@ -311,7 +310,7 @@ impl Workspace {
                 )
                 .on_click(cx.listener(move |t, _, w, cx| {
                     t.set_tab_group(id, Some(gid), cx);
-                    t.close_tab_menu(w, cx);
+                    t.close_menu(w, cx);
                 })),
             );
         }
@@ -320,14 +319,14 @@ impl Workspace {
                 menu_row("tm-group-remove", "minus", "Remove from group", "").on_click(
                     cx.listener(move |t, _, w, cx| {
                         t.set_tab_group(id, None, cx);
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                     }),
                 ),
             );
             items.push(
                 menu_row("tm-group-rename", "pencil", "Rename group", "").on_click(cx.listener(
                     move |t, _, w, cx| {
-                        t.tab_menu = None;
+                        t.menu = None;
                         t.start_rename(gid, w, cx);
                     },
                 )),
@@ -336,7 +335,7 @@ impl Workspace {
                 menu_row("tm-group-fold", "fold-vertical", "Collapse group", "").on_click(
                     cx.listener(move |t, _, w, cx| {
                         t.toggle_group(gid, cx);
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                     }),
                 ),
             );
@@ -344,7 +343,7 @@ impl Workspace {
                 menu_row("tm-group-ungroup", "ungroup", "Ungroup", "").on_click(cx.listener(
                     move |t, _, w, cx| {
                         t.ungroup(gid, cx);
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                     },
                 )),
             );

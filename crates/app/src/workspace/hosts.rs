@@ -232,9 +232,7 @@ impl Workspace {
     /// Look up the operating system of saved host `account` on its new connection, for the
     /// logo on the hosts page. Silent when it can't be told, and saves only a change.
     pub(super) fn detect_os(&self, account: String, conn: Arc<Connection>, cx: &mut Context<Self>) {
-        if !crate::prefs::get().show_os_logos()
-            || !self.cfg.hosts.iter().any(|h| h.account() == account)
-        {
+        if !crate::prefs::get().show_os_logos() || self.cfg.host(&account).is_none() {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -244,9 +242,10 @@ impl Workspace {
             };
             this.update(cx, |t, cx| {
                 // Looked up again: the host may have been edited or deleted meanwhile.
-                let Some(h) = t.cfg.hosts.iter_mut().find(|h| h.account() == account) else {
+                let Some(ix) = t.cfg.host_index(&account) else {
                     return;
                 };
+                let h = &mut t.cfg.hosts[ix];
                 if h.os.as_deref() != Some(os) {
                     h.os = Some(os.into());
                     t.save_config(cx);

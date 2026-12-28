@@ -181,8 +181,7 @@ impl Workspace {
             return;
         };
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
-        let id = self.next_pending;
-        self.next_pending += 1;
+        let id = self.allocate_id();
         self.pending.push(Pending {
             id,
             account: account.clone(),
@@ -282,7 +281,7 @@ impl Workspace {
                     return;
                 };
                 let queued = std::mem::take(&mut this.pending.remove(pos).queued);
-                let exists = this.cfg.hosts.iter().any(|h| h.account() == account)
+                let exists = this.cfg.host(&account).is_some()
                     || this.quick.contains_key(&account);
                 match r {
                     Ok(Some((conn, pw))) if exists => {

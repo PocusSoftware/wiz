@@ -282,9 +282,9 @@ impl Workspace {
             }
             &Overlay::ConfirmClose(id, pane, dont_ask) => {
                 let tab = self.tabs.iter().find(|t| t.id == id)?;
-                let body = match (pane, &tab.kind) {
+                let body = match (pane, tab.single_view()) {
                     (Some(_), _) => "Closing this terminal pane ends its session.",
-                    (None, TabKind::Desktop(_)) => {
+                    (None, Some(ViewKind::Desktop(_))) => {
                         "Closing this tab disconnects. The desktop keeps running on the server \
                          until you stop it from the tab menu."
                     }
@@ -424,7 +424,7 @@ impl Workspace {
         .collect();
         // Tab stays inside the top one (`move_focus`). An open menu is above them all
         // and takes the handle instead.
-        if !self.menu_open()
+        if self.menu.is_none()
             && let Some(top) = open.pop()
         {
             open.push(

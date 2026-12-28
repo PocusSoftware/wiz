@@ -130,10 +130,7 @@ pub(super) fn pick(hosts: &[Host], shown: &[usize], selected: Option<&str>) -> O
 pub(super) fn tabs_of(tabs: &[Tab], account: &str) -> Vec<usize> {
     tabs.iter()
         .enumerate()
-        .filter(|(_, t)| match &t.kind {
-            TabKind::Terminal(term) => term.panes.iter().any(|p| p.account() == Some(account)),
-            _ => t.account.as_deref() == Some(account),
-        })
+        .filter(|(_, t)| t.panes.iter().any(|p| p.account() == Some(account)))
         .map(|(i, _)| i)
         .collect()
 }
@@ -151,7 +148,7 @@ impl Workspace {
     }
 
     fn drop_host(&mut self, account: &str, to: usize, cx: &mut Context<Self>) {
-        let Some(from) = self.cfg.hosts.iter().position(|h| h.account() == account) else {
+        let Some(from) = self.cfg.host_index(account) else {
             return;
         };
         if move_host(&mut self.cfg.hosts, from, to) {
@@ -264,7 +261,7 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|t, ev: &MouseDownEvent, w, cx| {
-                            t.open_hosts_menu(ev.position, None, w, cx)
+                            t.open_menu(Menu::Hosts(None), ev.position, w, cx)
                         }),
                     )
                     .flex_1()
@@ -487,7 +484,7 @@ impl Workspace {
                 cx.listener(move |t, ev: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
                     t.selected = Some(account.clone());
-                    t.open_hosts_menu(ev.position, Some(account.clone()), w, cx);
+                    t.open_menu(Menu::Hosts(Some(account.clone())), ev.position, w, cx);
                 })
             })
             .on_drag(

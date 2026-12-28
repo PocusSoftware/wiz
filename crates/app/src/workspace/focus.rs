@@ -32,9 +32,9 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        if self.menu_open() {
+        if self.menu.is_some() {
             match ev.keystroke.key.as_str() {
-                "escape" => self.close_tab_menu(window, cx),
+                "escape" => self.close_menu(window, cx),
                 "up" => self.move_focus(true, window, cx),
                 "down" => self.move_focus(false, window, cx),
                 _ => return,
@@ -120,7 +120,7 @@ impl Workspace {
 
     /// A dialog or the tab menu is open, so Tab stays inside it.
     pub(super) fn modal_open(&self) -> bool {
-        self.menu_open()
+        self.menu.is_some()
             || !self.trust.is_empty()
             || self.code.is_some()
             || self.overlay.is_some()
@@ -238,7 +238,7 @@ impl Workspace {
                 let Some((_, id, _)) = tab else {
                     return;
                 };
-                self.open_tab_menu(id, menu_at, window, cx);
+                self.open_menu(Menu::Tab(id), menu_at, window, cx);
                 window.focus(&self.modal_focus, cx);
             }
             _ => return,

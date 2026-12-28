@@ -182,24 +182,14 @@ struct Pane {
 
 enum PaneView {
     Shell(Pane),
-    View(Box<Tab>),
+    View(ViewPane),
 }
 
-/// A terminal tab: one shell, or several split side by side.
-struct TermTab {
-    panes: Vec<PaneView>,
-    /// Pane that had focus last; gets it back when the tab is selected.
-    focused: usize,
-    /// Pane indices per column, left to right, each column top to bottom. Picked from the
-    /// space available on every render (see `layout`).
-    layout: Vec<Vec<usize>>,
-    /// Width of each column as a share of the tab, summing to 1.
-    cols: Vec<Spring>,
-    /// Height of each pane in its column as a share of the column, summing to 1.
-    rows: Vec<Vec<Spring>>,
-    ticked: Option<Instant>,
-    manual: Option<Vec<Vec<usize>>>,
-    pending: Option<(usize, split::Dir)>,
+struct ViewPane {
+    kind: ViewKind,
+    label: SharedString,
+    account: Option<String>,
+    focus: FocusHandle,
 }
 
 /// A split divider being dragged, and where the mouse was last (x for a column divider,
@@ -227,6 +217,7 @@ enum Page {
 
 /// A connection that tabs can share. Only the tabs hold it, so it closes with the last one
 /// and the next shell logs in afresh (with the server's login message).
+#[derive(Clone)]
 struct Live {
     conn: Weak<Connection>,
     password: Option<Secret>,
@@ -259,8 +250,7 @@ enum Open {
     Rdp(Box<Host>),
 }
 
-enum TabKind {
-    Terminal(TermTab),
+enum ViewKind {
     Docker(Entity<DockerView>),
     Desktop(Entity<DesktopView>),
     Sftp(Entity<SftpView>),
@@ -271,7 +261,6 @@ struct Tab {
     /// Stable across reordering and closing, unlike the index.
     id: u64,
     label: SharedString,
-    kind: TabKind,
     /// Pinned tabs come first and have no close button.
     pinned: bool,
     /// Name given with Rename in the tab menu, shown instead of the label and the
@@ -279,10 +268,20 @@ struct Tab {
     name: Option<SharedString>,
     /// Keyboard focus on the tab strip, moved with the arrow keys.
     focus: FocusHandle,
-    /// Account of the host a Docker or files tab was opened for, so the hosts page can
-    /// list it. Terminals go by their panes instead.
-    account: Option<String>,
     group: Option<u64>,
+    panes: Vec<PaneView>,
+    /// Pane that had focus last; gets it back when the tab is selected.
+    focused: usize,
+    /// Pane indices per column, left to right, each column top to bottom. Picked from the
+    /// space available on every render (see `layout`).
+    layout: Vec<Vec<usize>>,
+    /// Width of each column as a share of the tab, summing to 1.
+    cols: Vec<Spring>,
+    /// Height of each pane in its column as a share of the column, summing to 1.
+    rows: Vec<Vec<Spring>>,
+    ticked: Option<Instant>,
+    manual: Option<Vec<Vec<usize>>>,
+    pending: Option<(usize, split::Dir)>,
 }
 
 struct TabGroup {
@@ -335,6 +334,20 @@ enum HostsState {
     Ready(DataKey),
 }
 
+enum Menu {
+    Tab(u64),
+    Signals(u64),
+    Split,
+    Hosts(Option<String>),
+    TabList,
+}
+
+struct Status {
+    message: SharedString,
+    error: bool,
+    timer: Option<gpui::Task<()>>,
+}
+
 pub struct Workspace {
     cfg: Config,
     hosts_state: HostsState,
@@ -350,16 +363,7 @@ pub struct Workspace {
     tabs: Vec<Tab>,
     groups: Vec<TabGroup>,
     active: usize,
-    /// Right-click menu of a tab: its id, and where the mouse was.
-    tab_menu: Option<(u64, gpui::Point<Pixels>)>,
-    /// The tab menu lists the signals to send instead of its items.
-    tab_signals: bool,
-    /// The menu of the split button, where the mouse was: pick the server for a new pane.
-    split_menu: Option<gpui::Point<Pixels>>,
-    /// The right-click menu of the host list, where the mouse was, and the account of the
-    /// host it was opened on (none for the empty part of the list).
-    hosts_menu: Option<(gpui::Point<Pixels>, Option<String>)>,
-    tab_list: Option<gpui::Point<Pixels>>,
+    menu: Option<(Menu, gpui::Point<Pixels>)>,
     /// A tab being renamed in place: its id, the name field, and the blur watch that
     /// saves when focus leaves it.
     renaming: Option<(u64, Entity<TextInput>, gpui::Subscription)>,
@@ -378,8 +382,7 @@ pub struct Workspace {
     /// Quit was refused because this many sessions are open.
     quit_notice: Option<usize>,
     tab_scroll: gpui::ScrollHandle,
-    next_pending: u64,
-    next_tab: u64,
+    next_id: u64,
     /// Account of the host picked on the hosts page. By account, not index, so it
     /// survives hosts being deleted or reordered.
     selected: Option<String>,
@@ -400,11 +403,7 @@ pub struct Workspace {
     /// Round trip in ms to the server of the terminal in front (`latency`).
     latency: Option<u32>,
     stats: Vec<stats::ServerStats>,
-    status: Option<(SharedString, bool)>,
-    /// Bumped by every `set_status`, so a hide timer only clears the message it was set for.
-    status_seq: u64,
-    /// The `status_seq` whose hide timer is running.
-    status_timer: u64,
+    status: Option<Status>,
     focus: FocusHandle,
     /// The hosts tab on the tab strip.
     home_focus: FocusHandle,
@@ -435,13 +434,20 @@ impl Workspace {
         .detach();
     }
 
+    fn views(&self) -> impl Iterator<Item = &ViewPane> {
+        self.tabs
+            .iter()
+            .flat_map(|t| &t.panes)
+            .filter_map(PaneView::view)
+    }
+
     /// Docker and log tabs poll only while the window is in front.
     fn set_views_active(&self, active: bool, cx: &mut App) {
-        for tab in &self.tabs {
-            match &tab.kind {
-                TabKind::Docker(v) => v.update(cx, |v, cx| v.set_active(active, cx)),
-                TabKind::Logs(v) => v.update(cx, |v, cx| v.set_active(active, cx)),
-                TabKind::Terminal(_) | TabKind::Sftp(_) | TabKind::Desktop(_) => {}
+        for view in self.views() {
+            match &view.kind {
+                ViewKind::Docker(v) => v.update(cx, |v, cx| v.set_active(active, cx)),
+                ViewKind::Logs(v) => v.update(cx, |v, cx| v.set_active(active, cx)),
+                ViewKind::Sftp(_) | ViewKind::Desktop(_) => {}
             }
         }
     }
@@ -502,19 +508,14 @@ impl Workspace {
             tabs: vec![],
             groups: Vec::new(),
             active: 0,
-            tab_menu: None,
-            tab_signals: false,
-            split_menu: None,
-            hosts_menu: None,
-            tab_list: None,
+            menu: None,
             renaming: None,
             page: Page::Home,
             settings: None,
             settings_from: Page::Home,
             pending: Vec::new(),
             blurred: false,
-            next_pending: 0,
-            next_tab: 0,
+            next_id: 0,
             pane_drag: None,
             content_bounds: Rc::new(Cell::new(Default::default())),
             quit_notice: None,
@@ -531,8 +532,6 @@ impl Workspace {
             latency: None,
             stats: Vec::new(),
             status: None,
-            status_seq: 0,
-            status_timer: 0,
             focus: cx.focus_handle(),
             home_focus: cx.focus_handle().tab_stop(true),
             modal_focus: cx.focus_handle(),
@@ -540,46 +539,36 @@ impl Workspace {
         }
     }
 
-    /// Show a message in the status line. It hides itself after a few seconds (see
-    /// `hide_status_later`), or when clicked.
-    fn set_status(&mut self, msg: impl Into<SharedString>, error: bool) {
-        self.status = Some((msg.into(), error));
-        self.status_seq += 1;
+    fn allocate_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
     }
 
-    /// Start the hide timer for the current message, once per message. Runs from `render`,
-    /// which every status change goes through, so callers don't need a context for it.
-    fn hide_status_later(&mut self, cx: &mut Context<Self>) {
-        let Some((_, error)) = &self.status else {
-            return;
-        };
-        if self.status_timer == self.status_seq {
-            return;
-        }
-        let seq = self.status_seq;
-        self.status_timer = seq;
-        let secs = if *error {
-            STATUS_ERROR_SECS
-        } else {
-            STATUS_SECS
-        };
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(secs))
-                .await;
-            this.update(cx, |t, cx| {
-                if t.status_seq == seq {
+    fn set_status(&mut self, msg: impl Into<SharedString>, error: bool) {
+        self.status = Some(Status {
+            message: msg.into(),
+            error,
+            timer: None,
+        });
+    }
+
+    fn status_line(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let status = self.status.as_mut()?;
+        let err = status.error;
+        status.timer.get_or_insert_with(|| {
+            cx.spawn(async move |this, cx| {
+                let secs = if err { STATUS_ERROR_SECS } else { STATUS_SECS };
+                cx.background_executor()
+                    .timer(Duration::from_secs(secs))
+                    .await;
+                this.update(cx, |t, cx| {
                     t.status = None;
                     cx.notify();
-                }
+                })
+                .ok();
             })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn status_line(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let (msg, err) = self.status.clone()?;
+        });
         Some(
             keyboard(div().id("status"))
                 .px_2()
@@ -594,7 +583,7 @@ impl Workspace {
                     t.status = None;
                     cx.notify();
                 }))
-                .child(privacy::redact(&msg).into_owned()),
+                .child(privacy::redact(&status.message).into_owned()),
         )
     }
 
@@ -699,15 +688,9 @@ impl Workspace {
     }
 
     fn refresh_file_lists(&self, cx: &mut Context<Self>) {
-        for tab in &self.tabs {
-            let nested = match &tab.kind {
-                TabKind::Terminal(t) => t.panes.iter().filter_map(PaneView::tab).collect(),
-                _ => vec![tab],
-            };
-            for tab in nested {
-                if let TabKind::Sftp(v) = &tab.kind {
-                    v.update(cx, SftpView::settings_changed);
-                }
+        for view in self.views() {
+            if let ViewKind::Sftp(v) = &view.kind {
+                v.update(cx, SftpView::settings_changed);
             }
         }
     }
@@ -743,7 +726,6 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.hide_status_later(cx);
         if self.blurred != blurred() {
             self.blurred = blurred();
             window.set_background_appearance(if self.blurred {
@@ -755,31 +737,22 @@ impl Render for Workspace {
         if self.code.is_none() && !self.codes.is_empty() {
             self.show_code(window, cx);
         }
-        // Remember which split pane has focus, for the tab title and for re-selecting the tab.
-        if self.page == Page::Tab
-            && let Some(Tab {
-                kind: TabKind::Terminal(t),
-                ..
-            }) = self.tabs.get_mut(self.active)
-        {
-            t.focused = Self::focused_pane(t, window, cx);
-        }
         self.arrange_splits(window);
         if self.page == Page::Tab
-            && let Some(Tab {
-                kind: TabKind::Terminal(t),
-                ..
-            }) = self.tabs.get_mut(self.active)
-            && t.step()
+            && let Some(t) = self.tabs.get_mut(self.active)
+            && t.panes.len() > 1
         {
-            window.request_animation_frame();
+            t.focused = Self::focused_pane(t, window, cx);
+            if t.step() {
+                window.request_animation_frame();
+            }
         }
         static FIRST: AtomicBool = AtomicBool::new(true);
         if FIRST.swap(false, Ordering::Relaxed) {
             crate::mark("first render");
         }
         let overlays = self.overlays(cx);
-        let tab_menu = self.tab_menu(cx);
+        let menu = self.menu_view(cx);
         let bare = self.chromeless() || self.desktop_fills_screen(window);
 
         div()
@@ -880,7 +853,7 @@ impl Render for Workspace {
             .children(overlays)
             .when(!bare, |d| d.child(Self::window_controls()))
             // Menus open next to the window buttons, so they go above them.
-            .children(tab_menu)
+            .children(menu)
             .children(crate::platform::resize_handles(window))
     }
 }

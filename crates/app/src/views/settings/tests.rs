@@ -22,12 +22,7 @@ fn every_page_has_its_own_name() {
 
 #[gpui::test]
 fn reset_restores_defaults_and_closes_the_prompt(cx: &mut TestAppContext) {
-    let _g = crate::testing::GLOBALS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let dir = tempfile::tempdir().unwrap();
-    // SAFETY: GLOBALS is held, no other test reads the environment meanwhile.
-    unsafe { std::env::set_var("WIZ_CONFIG_DIR", dir.path()) };
+    let _config = crate::testing::temp_config();
     prefs::update(|s| s.max_splits = Some(8)).unwrap();
     let view = cx.new(SettingsView::new);
     view.update(cx, |v, cx| {
@@ -76,14 +71,10 @@ fn offers_the_1password_agent_once_its_socket_exists(cx: &mut TestAppContext) {
     let Some(socket) = crate::platform::ONEPASSWORD_AGENT else {
         return;
     };
-    let _g = crate::testing::GLOBALS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let dir = tempfile::tempdir().unwrap();
+    let (_g, dir) = crate::testing::temp_config();
     let old_home = std::env::var_os("HOME");
     // SAFETY: GLOBALS is held, no other test reads the environment meanwhile.
     unsafe {
-        std::env::set_var("WIZ_CONFIG_DIR", dir.path());
         std::env::set_var("HOME", dir.path());
     }
     prefs::update(|s| s.agent_socket = None).unwrap();

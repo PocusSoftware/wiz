@@ -36,12 +36,11 @@ impl Workspace {
             .find(|(_, l)| std::ptr::eq(l.conn.as_ptr(), Arc::as_ptr(&conn)))
             .map(|(k, _)| k.clone())
             .unwrap_or_default();
-        let startup = self
-            .cfg
-            .hosts
-            .iter()
-            .find(|h| command.is_none() && h.account() == account)
-            .and_then(|h| h.startup.clone());
+        let startup = if command.is_none() {
+            self.cfg.host(&account).and_then(|h| h.startup.clone())
+        } else {
+            None
+        };
         let saved_command = command.clone();
         cx.spawn_in(window, async move |this, cx| {
             let c = conn.clone();
@@ -119,23 +118,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.watch_terminal(&pane.view, window, cx);
-        let target = split_into.and_then(|id| self.tabs.iter().position(|t| t.id == id));
-        // A tab that filled up while connecting gets a tab of its own instead.
-        if let Some(ix) = target
-            && let TabKind::Terminal(t) = &mut self.tabs[ix].kind
-            && t.panes.len() < split::max_panes()
-        {
-            t.add(PaneView::Shell(pane));
-            self.select_tab(ix, window, cx);
-            return;
-        }
-        self.push_tab(
-            label,
-            TabKind::Terminal(TermTab::new(vec![PaneView::Shell(pane)])),
-            None,
-            window,
-            cx,
-        );
+        self.push_or_split(label.into(), PaneView::Shell(pane), split_into, window, cx);
     }
 
     /// A Docker tab for the host.
@@ -164,9 +147,9 @@ impl Workspace {
             },
         )
         .detach();
-        self.push_or_split(
+        self.open_view(
             label,
-            TabKind::Docker(view),
+            ViewKind::Docker(view),
             Some(account),
             split_into,
             window,
@@ -183,10 +166,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let view = cx.new(|cx| DesktopView::new(DesktopSource::Xvnc(conn), window, cx));
-        self.push_tab(
+        self.open_view(
             format!("{} · VNC", host.name),
-            TabKind::Desktop(view),
+            ViewKind::Desktop(view),
             Some(host.account()),
+            None,
             window,
             cx,
         );
@@ -220,8 +204,7 @@ impl Workspace {
         let Some(names) = self.data_key() else {
             return;
         };
-        let attempt = self.next_pending;
-        self.next_pending += 1;
+        let attempt = self.allocate_id();
         let certs = CertVerifier {
             path: CertVerifier::default_path()
                 .unwrap_or_else(|_| PathBuf::from("rdp_certificates")),
@@ -239,38 +222,56 @@ impl Workspace {
             certs,
         };
         let view = cx.new(|cx| DesktopView::new(source, window, cx));
-        self.push_tab(
+        self.open_view(
             format!("{} · RDP", host.name),
-            TabKind::Desktop(view),
+            ViewKind::Desktop(view),
             Some(host.account()),
+            None,
             window,
             cx,
         );
     }
 
-    /// Add `kind` as a new pane of terminal tab `split_into` when it has room, else as a tab.
-    fn push_or_split(
+    pub(super) fn open_view(
         &mut self,
         label: String,
-        kind: TabKind,
+        kind: ViewKind,
         account: Option<String>,
         split_into: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = split_into.and_then(|id| self.tabs.iter().position(|t| t.id == id));
-        if let Some(ix) = target
-            && let TabKind::Terminal(t) = &self.tabs[ix].kind
-            && t.panes.len() < split::max_panes()
-        {
-            let pane = self.new_tab(label, kind, account, cx);
-            if let TabKind::Terminal(t) = &mut self.tabs[ix].kind {
-                t.add(PaneView::View(Box::new(pane)));
-            }
-            self.select_tab(ix, window, cx);
-            return;
-        }
-        self.push_tab(label, kind, account, window, cx);
+        let label = SharedString::from(label);
+        let pane = PaneView::View(ViewPane {
+            kind,
+            label: label.clone(),
+            account,
+            focus: cx.focus_handle(),
+        });
+        self.push_or_split(label, pane, split_into, window, cx);
+    }
+
+    fn push_or_split(
+        &mut self,
+        label: SharedString,
+        pane: PaneView,
+        split_into: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = split_into.and_then(|id| self.tab_index(id)).filter(|&ix| {
+            let tab = &self.tabs[ix];
+            tab.single_view().is_none() && tab.panes.len() < split::max_panes()
+        });
+        let ix = if let Some(ix) = target {
+            self.tabs[ix].add(pane);
+            ix
+        } else {
+            let tab = self.new_tab(label, vec![pane], cx);
+            self.tabs.push(tab);
+            self.tabs.len() - 1
+        };
+        self.select_tab(ix, window, cx);
     }
 
     /// A files tab: this Mac on the left, the host on the right.
@@ -307,9 +308,9 @@ impl Workspace {
                     })
                     .detach();
                     view.update(cx, SftpView::load);
-                    this.push_or_split(
+                    this.open_view(
                         label,
-                        TabKind::Sftp(view),
+                        ViewKind::Sftp(view),
                         Some(host.account()),
                         split_into,
                         window,
@@ -379,7 +380,7 @@ impl Workspace {
                 account: Some(acct),
             } => {
                 // Look the host up by account: the list may have changed since the tab opened.
-                match self.cfg.hosts.iter().position(|h| &h.account() == acct) {
+                match self.cfg.host_index(acct) {
                     Some(ix) => self.open_host(ix, Open::SftpSource(view, *side), window, cx),
                     None => {
                         self.set_status("That host no longer exists.", true);
@@ -415,9 +416,10 @@ impl Workspace {
             DockerEvent::Logs { name, id, backend } => {
                 let (id, backend) = (id.clone(), backend.clone());
                 let view = cx.new(|cx| LogView::new(backend, id, cx));
-                self.push_tab(
+                self.open_view(
                     format!("{name} · logs"),
-                    TabKind::Logs(view),
+                    ViewKind::Logs(view),
+                    None,
                     None,
                     window,
                     cx,
@@ -437,9 +439,9 @@ impl Workspace {
             this.on_docker_event(ev, None, window, cx)
         })
         .detach();
-        self.push_or_split(
+        self.open_view(
             "Local Docker".into(),
-            TabKind::Docker(view),
+            ViewKind::Docker(view),
             None,
             split_into,
             window,

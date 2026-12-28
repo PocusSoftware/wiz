@@ -14,9 +14,9 @@ use gpui::{
 use wiz_core::config::{AuthMethod, Config, Forward, Host, Protocol};
 use wiz_core::secrets::{self, Kind};
 
-use crate::theme::*;
+use super::{actions, choice, field};
 use crate::widgets::input::{Hide, InputEvent, TextInput};
-use crate::widgets::{button, close_button, dialog, dialog_header, label, primary_button};
+use crate::widgets::{close_button, dialog, dialog_header};
 
 /// How the host logs in, as picked in the form.
 #[derive(Clone, Copy, PartialEq)]
@@ -449,22 +449,6 @@ fn default_port(protocol: Protocol) -> u16 {
     }
 }
 
-/// One button of a row where one is picked.
-fn choice(id: &'static str, text: &str, picked: bool) -> gpui::Stateful<gpui::Div> {
-    button(id, text)
-        .tab_index(1)
-        .when(picked, |b| b.bg(c(accent())).text_color(c(on_accent())))
-}
-
-fn field(name: &str, input: &Entity<TextInput>) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(label(name))
-        .child(input.clone())
-}
-
 impl Render for HostForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let protocol = self.protocol;
@@ -541,24 +525,14 @@ impl Render for HostForm {
                     ))
             })
             .when(protocol == Protocol::Ssh, |d| d.child(self.ssh_fields(cx)))
-            .when_some(self.error.clone(), |d, e| {
-                d.child(div().text_xs().text_color(c(palette().red)).child(e))
-            })
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        button("cancel", "Cancel")
-                            .tab_index(1)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Cancelled))),
-                    )
-                    .child(
-                        primary_button("save", "Save")
-                            .tab_index(1)
-                            .on_click(cx.listener(|t, _, _, cx| t.submit(cx))),
-                    ),
-            )
+            .children(self.error.clone().map(super::error))
+            .child(actions(
+                "cancel",
+                "save",
+                "Save",
+                |cx| cx.emit(FormEvent::Cancelled),
+                Self::submit,
+                cx,
+            ))
     }
 }

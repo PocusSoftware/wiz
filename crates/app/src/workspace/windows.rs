@@ -47,33 +47,16 @@ impl Workspace {
     }
 
     fn take_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<Moved> {
-        let ix = self.tabs.iter().position(|t| t.id == id)?;
+        let ix = self.tab_index(id)?;
         let tab = self.tabs.remove(ix);
         self.prune_groups();
-        let mut accounts: Vec<String> = tab.account.iter().cloned().collect();
-        if let TabKind::Terminal(t) = &tab.kind {
-            accounts.extend(
-                t.panes
-                    .iter()
-                    .filter_map(|p| p.account().map(str::to_string)),
-            );
-        }
+        let accounts = tab.panes.iter().filter_map(PaneView::account);
         let live = accounts
-            .iter()
-            .filter_map(|a| {
-                let l = self.conns.get(a)?;
-                Some((
-                    a.clone(),
-                    Live {
-                        conn: l.conn.clone(),
-                        password: l.password.clone(),
-                    },
-                ))
-            })
+            .clone()
+            .filter_map(|a| Some((a.to_owned(), self.conns.get(a)?.clone())))
             .collect();
         let quick = accounts
-            .iter()
-            .filter_map(|a| Some((a.clone(), self.quick.get(a)?.clone())))
+            .filter_map(|a| Some((a.to_owned(), self.quick.get(a)?.clone())))
             .collect();
         if self.tabs.is_empty() && !self.other_windows(cx).is_empty() {
             window.remove_window();
@@ -98,18 +81,10 @@ impl Workspace {
             self.conns.entry(account).or_insert(l);
         }
         self.quick.extend(quick);
-        if let TabKind::Terminal(t) = &tab.kind {
-            let views: Vec<_> = t
-                .panes
-                .iter()
-                .filter_map(|p| p.shell().map(|p| p.view.clone()))
-                .collect();
-            for view in &views {
-                self.watch_terminal(view, window, cx);
-            }
+        for pane in tab.panes.iter().filter_map(PaneView::shell) {
+            self.watch_terminal(&pane.view, window, cx);
         }
-        tab.id = self.next_tab;
-        self.next_tab += 1;
+        tab.id = self.allocate_id();
         tab.group = None;
         self.tabs.push(tab);
         self.select_tab(self.tabs.len() - 1, window, cx);

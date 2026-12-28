@@ -12,14 +12,11 @@ impl Workspace {
         let HostsState::Ready(key) = &self.hosts_state else {
             return;
         };
-        let known = |a: &str| a.is_empty() || self.cfg.hosts.iter().any(|h| h.account() == a);
+        let known = |a: &str| a.is_empty() || self.cfg.host(a).is_some();
         let mut snapshot = Snapshot::default();
         let mut groups = Vec::new();
         for (i, tab) in self.tabs.iter().enumerate() {
-            let TabKind::Terminal(t) = &tab.kind else {
-                continue;
-            };
-            let panes: Vec<saved::Pane> = t
+            let panes: Vec<saved::Pane> = tab
                 .panes
                 .iter()
                 .filter_map(PaneView::shell)
@@ -78,8 +75,7 @@ impl Workspace {
             .groups
             .into_iter()
             .map(|g| {
-                let id = self.next_tab;
-                self.next_tab += 1;
+                let id = self.allocate_id();
                 self.groups.push(TabGroup {
                     id,
                     name: g.name.into(),
@@ -89,7 +85,7 @@ impl Workspace {
                 id
             })
             .collect();
-        for tab in snapshot.tabs {
+        for tab in snapshot.tabs.into_iter().filter(|t| !t.panes.is_empty()) {
             let panes = tab
                 .panes
                 .into_iter()
@@ -105,7 +101,7 @@ impl Workspace {
                     })
                 })
                 .collect();
-            let mut t = self.new_tab(tab.label, TabKind::Terminal(TermTab::new(panes)), None, cx);
+            let mut t = self.new_tab(tab.label.into(), panes, cx);
             t.pinned = tab.pinned;
             t.group = tab
                 .group

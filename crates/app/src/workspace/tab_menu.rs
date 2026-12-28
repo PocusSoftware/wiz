@@ -31,15 +31,14 @@ const MENU_TOP: f32 = 34.;
 const MENU_LEFT: f32 = 120.;
 
 impl Workspace {
-    pub(super) fn open_tab_menu(
+    pub(super) fn open_menu(
         &mut self,
-        id: u64,
+        menu: Menu,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.tab_menu = Some((id, at));
-        self.tab_signals = false;
+        self.menu = Some((menu, at));
         // Take keyboard focus from the terminal so Escape reaches the menu.
         window.focus(&self.focus, cx);
         cx.notify();
@@ -51,16 +50,17 @@ impl Workspace {
             return;
         }
         if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
-            self.open_tab_menu(id, point(px(MENU_LEFT), px(MENU_TOP)), window, cx);
+            self.open_menu(
+                Menu::Tab(id),
+                point(px(MENU_LEFT), px(MENU_TOP)),
+                window,
+                cx,
+            );
         }
     }
 
-    pub(super) fn close_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tab_menu = None;
-        self.tab_signals = false;
-        self.split_menu = None;
-        self.hosts_menu = None;
-        self.tab_list = None;
+    pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
         if self.page == Page::Tab {
             self.select_tab(self.active, window, cx);
         } else {
@@ -105,14 +105,14 @@ impl Workspace {
         cx: &mut Context<Self>,
         place: impl FnOnce(&mut Tab, &[Tab]) -> usize,
     ) {
-        let Some(ix) = self.tabs.iter().position(|t| t.id == id) else {
+        let Some(ix) = self.tab_index(id) else {
             return;
         };
         let active = self.tabs.get(self.active).map(|t| t.id);
         let mut tab = self.tabs.remove(ix);
         let to = place(&mut tab, &self.tabs);
         self.tabs.insert(to, tab);
-        if let Some(i) = active.and_then(|a| self.tabs.iter().position(|t| t.id == a)) {
+        if let Some(i) = active.and_then(|a| self.tab_index(a)) {
             self.active = i;
         }
         self.prune_groups();
@@ -183,12 +183,7 @@ impl Workspace {
     /// Open another shell on the same connection as a terminal tab, running the same command
     /// (`docker exec`) as its focused pane.
     fn duplicate_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Tab {
-            label,
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.iter().find(|t| t.id == id)
-        else {
+        let Some(t) = self.tabs.iter().find(|t| t.id == id) else {
             return;
         };
         let Some(pane) = t.focused_shell() else {
@@ -198,31 +193,8 @@ impl Workspace {
         let Some(conn) = pane.conn.clone() else {
             return self.open_local_shell(None, None, window, cx);
         };
-        let (label, password) = (label.to_string(), pane.password.clone());
+        let (label, password) = (t.label.to_string(), pane.password.clone());
         self.open_shell(label, conn, password, command, window, cx);
-    }
-
-    /// Whether a right-click or split menu is open.
-    pub(super) fn menu_open(&self) -> bool {
-        self.tab_menu.is_some()
-            || self.split_menu.is_some()
-            || self.hosts_menu.is_some()
-            || self.tab_list.is_some()
-    }
-
-    /// The right-click menu of the host list at `at`: of the host with `account`, or of the
-    /// empty part of the list.
-    pub(super) fn open_hosts_menu(
-        &mut self,
-        at: Point<Pixels>,
-        account: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.hosts_menu = Some((at, account));
-        // Out of the search field, so Escape reaches the menu.
-        window.focus(&self.focus, cx);
-        cx.notify();
     }
 
     /// The split button's menu: which server the new pane opens on.
@@ -233,18 +205,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let is_terminal = matches!(
-            self.tabs.get(self.active).map(|t| &t.kind),
-            Some(TabKind::Terminal(_))
-        );
-        if self.page != Page::Tab || !is_terminal {
+        if self.active_terminal().is_none() {
             return;
         }
         // Under the tab bar, its right edge at the button, so it never covers the bar.
         let x = at.map_or(window.viewport_size().width - px(4.), |p| p.x);
-        self.split_menu = Some(point(x, px(MENU_TOP)));
-        window.focus(&self.focus, cx);
-        cx.notify();
+        self.open_menu(Menu::Split, point(x, px(MENU_TOP)), window, cx);
     }
 
     /// `items` in a menu `width` wide with its `corner` at `at`, drawn over everything. A
@@ -267,11 +233,11 @@ impl Workspace {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|t, _, w, cx| t.close_tab_menu(w, cx)),
+                cx.listener(|t, _, w, cx| t.close_menu(w, cx)),
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|t, _, w, cx| t.close_tab_menu(w, cx)),
+                cx.listener(|t, _, w, cx| t.close_menu(w, cx)),
             )
             // Anchored keeps the menu inside the window, flipping it up near the bottom.
             .child(
@@ -299,8 +265,11 @@ impl Workspace {
         };
         self.overlay = None;
         if yes
-            && let Some(TabKind::Desktop(v)) =
-                self.tabs.iter().find(|t| t.id == id).map(|t| &t.kind)
+            && let Some(ViewKind::Desktop(v)) = self
+                .tabs
+                .iter()
+                .find(|t| t.id == id)
+                .and_then(Tab::single_view)
         {
             v.update(cx, DesktopView::stop);
         }
@@ -322,13 +291,15 @@ impl Workspace {
             .map(|(i, (icon_name, text, sig))| {
                 menu_row(("tm-sig", i), icon_name, text, "").on_click(cx.listener(
                     move |t, _, w, cx| {
-                        if let Some(TabKind::Terminal(term)) =
-                            t.tabs.iter().find(|t| t.id == id).map(|t| &t.kind)
-                            && let Some(pane) = term.focused_shell()
+                        if let Some(pane) = t
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == id)
+                            .and_then(Tab::focused_shell)
                         {
                             pane.view.read(cx).signal(sig.clone());
                         }
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                     },
                 ))
             })
@@ -337,23 +308,19 @@ impl Workspace {
     }
 
     /// The open menu: the split button's, the host list's, or the right-click menu of a tab.
-    pub(super) fn tab_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(at) = self.split_menu {
-            return Some(self.split_menu_view(at, cx));
-        }
-        if let Some((at, account)) = &self.hosts_menu {
-            return self.hosts_menu_view(*at, account.as_deref(), cx);
-        }
-        if let Some(at) = self.tab_list {
-            return Some(self.tab_list_view(at, cx));
-        }
-        let (id, at) = self.tab_menu?;
+    pub(super) fn menu_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (menu, at) = self.menu.as_ref()?;
+        let at = *at;
+        let id = match menu {
+            Menu::Split => return Some(self.split_menu_view(at, cx)),
+            Menu::Hosts(account) => return self.hosts_menu_view(at, account.as_deref(), cx),
+            Menu::TabList => return Some(self.tab_list_view(at, cx)),
+            Menu::Signals(id) => return Some(self.signal_menu(*id, at, cx)),
+            Menu::Tab(id) => *id,
+        };
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return self.group_menu(id, at, cx);
         };
-        if self.tab_signals {
-            return Some(self.signal_menu(id, at, cx));
-        }
         let mut items = vec![
             menu_row(
                 "tm-pin",
@@ -363,32 +330,32 @@ impl Workspace {
             )
             .on_click(cx.listener(move |t, _, w, cx| {
                 t.toggle_pin_tab(id, cx);
-                t.close_tab_menu(w, cx);
+                t.close_menu(w, cx);
             })),
             menu_row("tm-rename", "pencil", "Rename", "").on_click(cx.listener(
                 move |t, _, w, cx| {
-                    t.tab_menu = None;
+                    t.menu = None;
                     t.start_rename(id, w, cx);
                 },
             )),
         ];
-        if matches!(tab.kind, TabKind::Terminal(_)) {
+        if tab.focused_shell().is_some() {
             items.push(
                 menu_row("tm-dup", "copy", "Duplicate", "").on_click(cx.listener(
                     move |t, _, w, cx| {
-                        t.tab_menu = None;
+                        t.menu = None;
                         t.duplicate_tab(id, w, cx);
                     },
                 )),
             );
         }
-        if matches!(tab.kind, TabKind::Desktop(_)) {
+        if matches!(tab.single_view(), Some(ViewKind::Desktop(_))) {
             let keys = crate::platform::format_keys(crate::platform::FULL_SCREEN_KEYS);
             items.push(
                 menu_row("tm-full-screen", "fullscreen", "Full screen", keys).on_click(
                     cx.listener(move |t, _, w, cx| {
-                        t.tab_menu = None;
-                        if let Some(ix) = t.tabs.iter().position(|t| t.id == id) {
+                        t.menu = None;
+                        if let Some(ix) = t.tab_index(id) {
                             t.select_tab(ix, w, cx);
                         }
                         w.toggle_fullscreen();
@@ -396,13 +363,13 @@ impl Workspace {
                 ),
             );
         }
-        if let TabKind::Desktop(v) = &tab.kind
+        if let Some(ViewKind::Desktop(v)) = tab.single_view()
             && v.read(cx).can_stop()
         {
             items.push(
                 menu_row("tm-stop-desktop", "stop", "Stop VNC desktop", "").on_click(cx.listener(
                     move |t, _, w, cx| {
-                        t.tab_menu = None;
+                        t.menu = None;
                         t.overlay = Some(Overlay::ConfirmStopDesktop(id));
                         w.focus(&t.focus, cx);
                         cx.notify();
@@ -410,14 +377,11 @@ impl Workspace {
                 )),
             );
         }
-        if let TabKind::Terminal(t) = &tab.kind
-            && t.focused_shell().is_some_and(|p| p.conn.is_some())
-        {
+        if tab.focused_shell().is_some_and(|p| p.conn.is_some()) {
             items.push(
                 menu_row("tm-signal", "zap", "Send signal", "").on_click(cx.listener(
-                    |t, _, _, cx| {
-                        t.tab_signals = true;
-                        cx.notify();
+                    move |t, _, w, cx| {
+                        t.open_menu(Menu::Signals(id), at, w, cx);
                     },
                 )),
             );
@@ -435,7 +399,7 @@ impl Workspace {
                     "",
                 )
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    t.tab_menu = None;
+                    t.menu = None;
                     t.merge_tab(id, into, w, cx);
                 })),
             );
@@ -443,7 +407,7 @@ impl Workspace {
         items.push(
             menu_row("tm-window", "app-window", "Open in new window", "").on_click(cx.listener(
                 move |t, _, w, cx| {
-                    t.tab_menu = None;
+                    t.menu = None;
                     t.pop_out(id, w, cx);
                 },
             )),
@@ -452,7 +416,7 @@ impl Workspace {
             items.push(
                 menu_row("tm-back", "arrow-left-right", "Move to other window", "").on_click(
                     cx.listener(move |t, _, w, cx| {
-                        t.tab_menu = None;
+                        t.menu = None;
                         t.move_to(id, main, w, cx);
                     }),
                 ),
@@ -460,8 +424,8 @@ impl Workspace {
         }
         items.push(menu_row("tm-close", "x", "Close", "").on_click(cx.listener(
             move |t, _, w, cx| {
-                t.tab_menu = None;
-                if let Some(ix) = t.tabs.iter().position(|t| t.id == id) {
+                t.menu = None;
+                if let Some(ix) = t.tab_index(id) {
                     t.request_close(ix, None, w, cx);
                 }
             },
@@ -485,18 +449,18 @@ impl Workspace {
                 crate::shortcuts::label("new_host"),
             )
             .on_click(cx.listener(|t, _, w, cx| {
-                t.close_tab_menu(w, cx);
+                t.close_menu(w, cx);
                 t.open_form(None, w, cx);
             }));
             return Some(self.menu_overlay(usize::MAX - 1, at, Anchor::TopLeft, MENU_W, [add], cx));
         };
-        let ix = self.cfg.hosts.iter().position(|h| h.account() == account)?;
+        let ix = self.cfg.host_index(account)?;
         let host = &self.cfg.hosts[ix];
         let pinned = host.pinned;
         let open = |id: &'static str, icon_name: &str, text: &str, what: fn() -> Open| {
             menu_row(id, icon_name, text.to_string(), "")
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    t.close_tab_menu(w, cx);
+                    t.close_menu(w, cx);
                     t.open_host(ix, what(), w, cx);
                 }))
                 .into_any_element()
@@ -527,25 +491,25 @@ impl Workspace {
                 "",
             )
             .on_click(cx.listener(move |t, _, w, cx| {
-                t.close_tab_menu(w, cx);
+                t.close_menu(w, cx);
                 t.toggle_pin(ix, cx);
             }))
             .into_any_element(),
             menu_row("hm-edit", "pencil", "Edit", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    t.close_tab_menu(w, cx);
+                    t.close_menu(w, cx);
                     t.open_form(Some(ix), w, cx);
                 }))
                 .into_any_element(),
             menu_row("hm-copy", "copy", "Duplicate", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    t.close_tab_menu(w, cx);
+                    t.close_menu(w, cx);
                     t.duplicate_host(ix, w, cx);
                 }))
                 .into_any_element(),
             menu_danger_row("hm-del", "trash", "Delete", "")
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    t.close_tab_menu(w, cx);
+                    t.close_menu(w, cx);
                     t.ask_delete_host(ix, w, cx);
                 }))
                 .into_any_element(),
@@ -566,20 +530,20 @@ impl Workspace {
                 Self::pane_button("sm-files", "folder", "Files on same server".into()).on_click(
                     cx.listener(|t, _, w, cx| {
                         cx.stop_propagation();
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                         t.split_files(w, cx);
                     }),
                 ),
                 Self::pane_button("sm-docker", "container", "Docker on same server".into())
                     .on_click(cx.listener(|t, _, w, cx| {
                         cx.stop_propagation();
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                         t.split_docker(w, cx);
                     })),
             ],
         )
         .on_click(cx.listener(|t, _, w, cx| {
-            t.close_tab_menu(w, cx);
+            t.close_menu(w, cx);
             t.split(w, cx);
         }));
         let local = Self::split_row(
@@ -591,7 +555,7 @@ impl Workspace {
             [],
         )
         .on_click(cx.listener(|t, _, w, cx| {
-            t.close_tab_menu(w, cx);
+            t.close_menu(w, cx);
             t.split_local_docker(w, cx);
         }));
         let terminal = Self::split_row(
@@ -603,7 +567,7 @@ impl Workspace {
             [],
         )
         .on_click(cx.listener(|t, _, w, cx| {
-            t.close_tab_menu(w, cx);
+            t.close_menu(w, cx);
             t.split_local_shell(w, cx);
         }));
         let mut items = vec![
@@ -644,7 +608,7 @@ impl Workspace {
                 Self::pane_button((id, ix), icon_name, tip.into()).on_click(cx.listener(
                     move |t, _, w, cx| {
                         cx.stop_propagation();
-                        t.close_tab_menu(w, cx);
+                        t.close_menu(w, cx);
                         t.split_host(ix, what, w, cx);
                     },
                 ))
@@ -673,7 +637,7 @@ impl Workspace {
                     actions,
                 )
                 .on_click(cx.listener(move |t, _, w, cx| {
-                    t.close_tab_menu(w, cx);
+                    t.close_menu(w, cx);
                     t.split_host(ix, Open::SplitShell, w, cx);
                 }))
                 .into_any_element(),

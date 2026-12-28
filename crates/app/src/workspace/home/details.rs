@@ -153,13 +153,7 @@ impl Workspace {
     /// One open tab of the picked host. A click switches to it.
     fn open_tab_row(&self, ti: usize, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.tabs[ti];
-        let kind = match tab.kind {
-            TabKind::Terminal(_) => "terminal",
-            TabKind::Docker(_) => "container",
-            TabKind::Desktop(_) => "monitor",
-            TabKind::Sftp(_) => "folder",
-            TabKind::Logs(_) => "logs",
-        };
+        let kind = tab.icon();
         let name = tab.name.clone().unwrap_or_else(|| tab.label.clone());
         keyboard(div().id(("open-tab", ti)))
             .h(px(30.))

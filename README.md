@@ -19,6 +19,16 @@ Download the latest build from [Releases](https://github.com/PocusSoftware/wiz/r
   tar -xzf wiz-linux-x86_64.tar.gz && install -Dm755 wiz/wiz ~/.local/bin/wiz
   ```
 
+## Work on Wiz
+
+| Package | Source | Test |
+| --- | --- | --- |
+| `wiz-core` | [Backend](crates/core/src/lib.rs) with no GPUI dependency | `cargo test -p wiz-core` |
+| `wiz` | [GPUI app](crates/app/src/main.rs), including views, dialogs and workspace | `cargo test -p wiz` |
+
+Run commands from the repository root. Shared dependency versions live in [Cargo.toml](Cargo.toml).
+Each crate selects its own features and platform dependencies.
+
 ## Build
 
 ```sh
@@ -29,7 +39,11 @@ scripts/bundle.sh                    # macOS: build Wiz.app and install it
 
 ## Test
 
+Run `cargo test --workspace` for both packages. The integration suite also needs
+the debug app for the rsync bridge and local test servers.
+
 ```sh
+cargo build -p wiz
 sh docker/gen-keys.sh && (cd docker && docker compose up -d --build)
 WIZ_DOCKER_TESTS=1 cargo test --workspace
 ```

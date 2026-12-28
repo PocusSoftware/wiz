@@ -3,7 +3,7 @@
 use super::tab_menu::DraggedTab;
 use super::*;
 
-impl TermTab {
+impl Tab {
     /// Switch to `layout`, sharing the space evenly whenever its shape changes.
     fn set_layout(&mut self, layout: Vec<Vec<usize>>) {
         if layout == self.layout {
@@ -29,25 +29,25 @@ impl TermTab {
         moving
     }
 
-    pub(super) fn add(&mut self, pane: PaneView) {
-        let new = self.panes.len();
-        self.panes.push(pane);
-        self.focused = new;
-        let pending = self.pending.take();
-        let base = match (self.manual.take(), pending) {
-            (Some(m), _) => m,
-            (None, Some(_)) => self.layout.clone(),
-            (None, None) => return,
-        };
-        let base = if holds(&base, new) {
-            base
+    fn with_new_pane(&self, anchor: usize, dir: Dir) -> Vec<Vec<usize>> {
+        let n = self.panes.len();
+        let base = self.manual.as_ref().unwrap_or(&self.layout);
+        let base = if holds(base, n) {
+            base.clone()
         } else {
-            grid_layout(new)
+            grid_layout(n)
         };
-        self.manual = Some(match pending {
-            Some((anchor, dir)) => place(base, anchor, dir, new),
-            None => place(base, new, Dir::Right, new),
-        });
+        place(base, anchor, dir, n)
+    }
+
+    pub(super) fn add(&mut self, pane: PaneView) {
+        self.focused = self.panes.len();
+        if let Some((anchor, dir)) = self.pending.take() {
+            self.manual = Some(self.with_new_pane(anchor, dir));
+        } else if let Some(cols) = &mut self.manual {
+            cols.push(vec![self.focused]);
+        }
+        self.panes.push(pane);
     }
 }
 
@@ -179,11 +179,17 @@ pub(super) fn grid_layout(n: usize) -> Vec<Vec<usize>> {
 }
 
 impl Workspace {
+    pub(super) fn active_terminal(&self) -> Option<&Tab> {
+        self.tabs
+            .get(self.active)
+            .filter(|tab| self.page == Page::Tab && tab.single_view().is_none())
+    }
+
     /// Lay split terminals out for the space they have now.
     pub(super) fn arrange_splits(&mut self, window: &Window) {
         let (w, h) = self.area(window);
-        for tab in &mut self.tabs {
-            if let TabKind::Terminal(t) = &mut tab.kind {
+        for t in &mut self.tabs {
+            if t.panes.len() > 1 {
                 let n = t.panes.len();
                 if t.manual.as_ref().is_some_and(|m| !holds(m, n)) {
                     t.manual = None;
@@ -198,7 +204,7 @@ impl Workspace {
     }
 
     /// Index of the pane holding keyboard focus in terminal tab `t`.
-    pub(super) fn focused_pane(t: &TermTab, window: &Window, cx: &App) -> usize {
+    pub(super) fn focused_pane(t: &Tab, window: &Window, cx: &App) -> usize {
         t.panes
             .iter()
             .position(|p| p.focus_handle(cx).contains_focused(window, cx))
@@ -207,14 +213,10 @@ impl Workspace {
 
     /// Focus the next or previous pane of a split terminal, in the order they were opened.
     pub(super) fn cycle_pane(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Tab || self.modal_open() {
+        if self.modal_open() {
             return;
         }
-        let Some(Tab {
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get(self.active)
-        else {
+        let Some(t) = self.active_terminal() else {
             return;
         };
         let n = t.panes.len();
@@ -235,23 +237,11 @@ impl Workspace {
         let Some(tab) = self.tabs.get(ix) else {
             return false;
         };
-        let n = tab.pane_count() + extra;
+        let n = tab.panes.len() + extra;
         let (w, h) = self.area(window);
-        let pending = match &tab.kind {
-            TabKind::Terminal(t) if extra == 1 => t.pending.map(|p| (t, p)),
-            _ => None,
-        };
-        let fits_area = match pending {
-            Some((t, (anchor, dir))) => {
-                let base = t.manual.clone().unwrap_or_else(|| t.layout.clone());
-                let base = if holds(&base, n - 1) {
-                    base
-                } else {
-                    grid_layout(n - 1)
-                };
-                fits(&place(base, anchor, dir, n - 1), w, h)
-            }
-            None => layout(n, w, h).is_some(),
+        let fits_area = match tab.pending {
+            Some((anchor, dir)) if extra == 1 => fits(&tab.with_new_pane(anchor, dir), w, h),
+            _ => layout(n, w, h).is_some(),
         };
         if n > max_panes() {
             self.set_status(format!("A tab holds at most {} panes.", max_panes()), true);
@@ -263,47 +253,35 @@ impl Workspace {
         } else {
             return true;
         }
-        if let Some(TabKind::Terminal(t)) = self.tabs.get_mut(ix).map(|t| &mut t.kind) {
-            t.pending = None;
-        }
+        self.tabs[ix].pending = None;
         cx.notify();
         false
     }
 
-    pub(super) fn split_toward(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Tab {
-            return;
+    fn split_target(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<u64> {
+        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
+            return None;
         }
-        let Some(Tab {
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get_mut(self.active)
-        else {
+        Some(self.tabs[self.active].id)
+    }
+
+    pub(super) fn split_toward(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.active_terminal() else {
             return;
         };
-        t.pending = Some((Self::focused_pane(t, window, cx), dir));
+        self.tabs[self.active].pending = Some((Self::focused_pane(t, window, cx), dir));
         self.split(window, cx);
     }
 
     /// Open another shell on the same server as the focused pane, beside it.
     pub(super) fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
-            return;
-        }
-        let Some(Tab {
-            id,
-            label,
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get(self.active)
-        else {
+        let Some(id) = self.split_target(window, cx) else {
             return;
         };
-        let Some(pane) = t.focused_shell() else {
+        let Some(pane) = self.active_terminal().and_then(Tab::focused_shell) else {
             return;
         };
         let Some(conn) = pane.conn.clone() else {
-            let id = *id;
             return self.open_local_shell(Some(id), None, window, cx);
         };
         if conn.is_closed() {
@@ -311,7 +289,8 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let (id, label, pw) = (*id, label.to_string(), pane.password.clone());
+        let label = self.tabs[self.active].label.to_string();
+        let pw = pane.password.clone();
         self.spawn_shell(label, conn, pw, None, Some(id), window, cx);
     }
 
@@ -328,19 +307,13 @@ impl Workspace {
     }
 
     pub(super) fn split_local_docker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
-            return;
-        }
-        if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
+        if let Some(id) = self.split_target(window, cx) {
             self.open_local_docker(Some(id), window, cx);
         }
     }
 
     pub(super) fn split_local_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
-            return;
-        }
-        if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
+        if let Some(id) = self.split_target(window, cx) {
             self.open_local_shell(Some(id), None, window, cx);
         }
     }
@@ -352,29 +325,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(u64, Host, Arc<Connection>, Option<Secret>)> {
-        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
-            return None;
-        }
-        let Some(Tab {
-            id,
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get(self.active)
-        else {
-            return None;
-        };
-        let pane = t.focused_shell()?;
+        let id = self.split_target(window, cx)?;
+        let pane = self.active_terminal()?.focused_shell()?;
         let conn = pane.conn.clone()?;
         if conn.is_closed() {
             self.set_status("The connection for this pane has closed.", true);
             cx.notify();
             return None;
         }
-        let host = match self.cfg.hosts.iter().find(|h| h.account() == pane.account) {
+        let host = match self.cfg.host(&pane.account) {
             Some(h) => h.clone(),
             None => self.quick.get(&pane.account)?.0.clone(),
         };
-        Some((*id, host, conn, pane.password.clone()))
+        Some((id, host, conn, pane.password.clone()))
     }
 
     /// Connect saved host `host` and open `what` for it as a new pane of the active tab.
@@ -385,10 +348,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.page != Page::Tab || !self.room_for(self.active, 1, window, cx) {
-            return;
-        }
-        if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
+        if let Some(id) = self.split_target(window, cx) {
             self.open_host(host, what(id), window, cx);
         }
     }
@@ -401,49 +361,27 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = |tabs: &[Tab], id| tabs.iter().position(|t| t.id == id);
-        let (Some(from), Some(to)) = (at(&self.tabs, id), at(&self.tabs, into)) else {
+        let (Some(from), Some(to)) = (self.tab_index(id), self.tab_index(into)) else {
             return;
         };
-        if from == to || !self.room_for(to, self.tabs[from].pane_count(), window, cx) {
+        if from == to || !self.room_for(to, self.tabs[from].panes.len(), window, cx) {
             return;
         }
-        let src = self.tabs.remove(from).into_panes();
+        let mut src = self.tabs.remove(from);
         self.prune_groups();
-        let Some(to) = at(&self.tabs, into) else {
-            return;
-        };
-        if !matches!(self.tabs[to].kind, TabKind::Terminal(_)) {
-            let old = self.tabs.remove(to);
-            let (id, label, pinned, name, group) = (
-                old.id,
-                old.label.clone(),
-                old.pinned,
-                old.name.clone(),
-                old.group,
-            );
-            self.tabs.insert(
-                to,
-                Tab {
-                    id,
-                    label,
-                    kind: TabKind::Terminal(TermTab::new(old.into_panes())),
-                    pinned,
-                    name,
-                    focus: cx.focus_handle(),
-                    account: None,
-                    group,
-                },
-            );
+        let to = to - usize::from(from < to);
+        let target = &mut self.tabs[to];
+        let first = target.panes.len();
+        target.pending = None;
+        if let [PaneView::View(view)] = src.panes.as_mut_slice()
+            && let Some(name) = src.name
+        {
+            view.label = name;
         }
-        if let TabKind::Terminal(t) = &mut self.tabs[to].kind {
-            let first = t.panes.len();
-            t.pending = None;
-            for p in src {
-                t.add(p);
-            }
-            t.focused = first;
+        for pane in src.panes {
+            target.add(pane);
         }
+        target.focused = first;
         self.select_tab(to, window, cx);
     }
 
@@ -455,11 +393,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(Tab {
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get_mut(ix)
-        else {
+        let Some(t) = self.tabs.get_mut(ix) else {
             return;
         };
         if t.panes.len() <= 1 {
@@ -471,10 +405,13 @@ impl Workspace {
             t.manual = t.manual.take().map(|m| without(m, pane));
             t.focused = pane.min(t.panes.len() - 1);
         }
-        if let [PaneView::View(_)] = t.panes.as_slice()
-            && let Some(PaneView::View(only)) = t.panes.pop()
-        {
-            self.tabs[ix] = *only;
+        if t.panes.len() == 1 {
+            t.set_layout(vec![vec![0]]);
+            t.manual = None;
+            t.pending = None;
+        }
+        if let [PaneView::View(view)] = t.panes.as_slice() {
+            t.label = view.label.clone();
         }
         self.select_tab(ix, window, cx);
     }
@@ -488,11 +425,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(Tab {
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get_mut(ix)
-        else {
+        let Some(t) = self.tabs.get_mut(ix) else {
             return;
         };
         if from == to || from.max(to) >= t.panes.len() {
@@ -528,11 +461,7 @@ impl Workspace {
         let Some(drag) = self.pane_drag.as_mut() else {
             return;
         };
-        let Some(Tab {
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get_mut(self.active)
-        else {
+        let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
         let (sizes, now, span) = match drag.divider {
@@ -726,7 +655,7 @@ impl Workspace {
     }
 
     /// The terminals of a split tab in their columns and rows, with draggable dividers.
-    pub(super) fn split_view(&self, t: &TermTab, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn split_view(&self, t: &Tab, cx: &mut Context<Self>) -> AnyElement {
         let tab_ix = self.active;
         let mut row = div()
             .id("split")

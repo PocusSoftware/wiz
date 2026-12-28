@@ -1,26 +1,21 @@
 //! The snippets page: add, edit and delete the commands the snippet picker pastes.
 
-use wiz_core::config::{Snippet, Snippets};
-use wiz_core::secrets::DataKey;
-
 use super::*;
 
 impl SettingsView {
     /// The saved snippets, or none (with the reason in `error`) when the file is unreadable.
     pub(super) fn load_snippets(&mut self) {
-        match Snippets::default_path().and_then(|p| Snippets::load(&p, &DataKey::current()?)) {
-            Ok(s) => self.snippets = s.items,
+        match Snippets::load_current() {
+            Ok(s) => self.snippets = s,
             Err(e) => self.error = Some(format!("Could not read snippets: {e}").into()),
         }
     }
 
     /// Write the list. On failure the change stays in memory and `error` says so.
     fn save_snippets(&mut self, cx: &mut Context<Self>) {
-        let list = Snippets {
-            items: self.snippets.clone(),
-        };
-        self.error = Snippets::default_path()
-            .and_then(|p| list.save(&p, &DataKey::current()?))
+        self.error = self
+            .snippets
+            .save_current()
             .err()
             .map(|e| format!("Could not save snippets: {e}").into());
         cx.notify();
@@ -34,25 +29,21 @@ impl SettingsView {
 
     /// Add the typed snippet, or replace the one being edited.
     fn submit_snippet(&mut self, cx: &mut Context<Self>) {
-        let snippet = Snippet {
-            name: self.snippet_name.read(cx).value().trim().to_string(),
-            command: self.snippet_command.read(cx).value().trim().to_string(),
-        };
-        if let Err(e) = snippet.validate() {
+        if let Err(e) = self.snippets.put(
+            self.editing,
+            self.snippet_name.read(cx).value(),
+            self.snippet_command.read(cx).value(),
+        ) {
             self.error = Some(e.into());
             cx.notify();
             return;
-        }
-        match self.editing.and_then(|i| self.snippets.get_mut(i)) {
-            Some(slot) => *slot = snippet,
-            None => self.snippets.push(snippet),
         }
         self.clear_snippet_form(cx);
         self.save_snippets(cx);
     }
 
     fn edit_snippet(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.snippets.get(ix) else {
+        let Some(s) = self.snippets.items.get(ix) else {
             return;
         };
         let (name, command) = (s.name.clone(), s.command.clone());
@@ -65,17 +56,17 @@ impl SettingsView {
     }
 
     fn delete_snippet(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.snippets.len() {
+        if ix >= self.snippets.items.len() {
             return;
         }
-        self.snippets.remove(ix);
+        self.snippets.items.remove(ix);
         self.clear_snippet_form(cx);
         self.save_snippets(cx);
     }
 
     pub(super) fn snippet_rows(&self, cx: &mut Context<Self>) -> gpui::Div {
         let editing = self.editing.is_some();
-        let rows = self.snippets.iter().enumerate().map(|(ix, s)| {
+        let rows = self.snippets.items.iter().enumerate().map(|(ix, s)| {
             let first = s.command.lines().next().unwrap_or_default();
             // The command field is one line, so a hand-written multi-line command is
             // changed in the file instead.
@@ -152,7 +143,7 @@ impl SettingsView {
             )
             .child(Self::group("Saved"))
             .children(rows)
-            .when(self.snippets.is_empty(), |d| {
+            .when(self.snippets.items.is_empty(), |d| {
                 d.child(div().py_2().text_color(c(palette().muted)).child("No snippets yet."))
             })
     }

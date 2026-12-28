@@ -14,37 +14,32 @@ const PIN_W: f32 = 40.;
 const TAB_MAX_W: f32 = home::LIST_W - HOME_W;
 
 impl Workspace {
-    pub(super) fn push_tab(
-        &mut self,
-        label: String,
-        kind: TabKind,
-        account: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = self.new_tab(label, kind, account, cx);
-        self.tabs.push(tab);
-        self.select_tab(self.tabs.len() - 1, window, cx);
+    pub(super) fn tab_index(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
     }
 
     pub(super) fn new_tab(
         &mut self,
-        label: String,
-        kind: TabKind,
-        account: Option<String>,
+        label: SharedString,
+        panes: Vec<PaneView>,
         cx: &mut Context<Self>,
     ) -> Tab {
-        let id = self.next_tab;
-        self.next_tab += 1;
+        let id = self.allocate_id();
         Tab {
             id,
-            label: label.into(),
-            kind,
+            label,
+            panes,
             pinned: false,
             name: None,
             focus: cx.focus_handle(),
-            account,
             group: None,
+            focused: 0,
+            layout: vec![vec![0]],
+            cols: vec![Spring::new(1.)],
+            rows: vec![vec![Spring::new(1.)]],
+            ticked: None,
+            manual: None,
+            pending: None,
         }
     }
 
@@ -60,25 +55,9 @@ impl Workspace {
         self.page = Page::Tab;
         self.expand_group_of(ix);
         self.tab_scroll.scroll_to_item(self.strip_item(ix));
-        match &self.tabs[ix].kind {
-            TabKind::Terminal(t) => {
-                if let Some(p) = t.panes.get(t.focused).or(t.panes.first()) {
-                    window.focus(&p.focus_handle(cx), cx)
-                }
-            }
-            TabKind::Sftp(v) => {
-                let h = v.read(cx).focus_handle(cx);
-                window.focus(&h, cx)
-            }
-            TabKind::Logs(v) => {
-                let h = v.read(cx).focus_handle(cx);
-                window.focus(&h, cx)
-            }
-            TabKind::Desktop(v) => {
-                let h = v.read(cx).focus_handle(cx);
-                window.focus(&h, cx)
-            }
-            _ => window.focus(&self.focus, cx),
+        let tab = &self.tabs[ix];
+        if let Some(p) = tab.panes.get(tab.focused).or(tab.panes.first()) {
+            window.focus(&p.focus_handle(cx), cx);
         }
         cx.notify();
     }
@@ -105,22 +84,19 @@ impl Workspace {
         // Dropping the view drops the shell input sender, which closes the channel.
         self.tabs.remove(ix);
         self.prune_groups();
+        let next = if ix < self.active || self.active >= self.tabs.len() {
+            self.active.saturating_sub(1)
+        } else {
+            self.active
+        };
         if self.page != Page::Tab {
-            // Closed from the tab strip while another page shows: stay there.
-            if ix < self.active || self.active >= self.tabs.len() {
-                self.active = self.active.saturating_sub(1);
-            }
+            self.active = next;
             cx.notify();
         } else if self.tabs.is_empty() {
             self.active = 0;
             self.show_page(Page::Home, window, cx);
         } else {
-            let next = if ix < self.active {
-                self.active - 1
-            } else {
-                self.active
-            };
-            self.select_tab(next.min(self.tabs.len() - 1), window, cx);
+            self.select_tab(next, window, cx);
         }
     }
 
@@ -128,10 +104,7 @@ impl Workspace {
     pub(super) fn close_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ix = self.active;
         let pane = match self.tabs.get(ix) {
-            Some(Tab {
-                kind: TabKind::Terminal(t),
-                ..
-            }) if t.panes.len() > 1 => Some(Self::focused_pane(t, window, cx)),
+            Some(t) if t.panes.len() > 1 => Some(Self::focused_pane(t, window, cx)),
             _ => None,
         };
         self.request_close(ix, pane, window, cx);
@@ -164,15 +137,11 @@ impl Workspace {
 
     /// Tabs on a server (terminal, files, remote Docker) hold an SSH session.
     pub(super) fn holds_session(tab: &Tab, cx: &App) -> bool {
-        match &tab.kind {
-            TabKind::Terminal(t) => t.panes.iter().any(|p| match p {
-                PaneView::Shell(_) => true,
-                PaneView::View(tab) => Self::holds_session(tab, cx),
-            }),
-            TabKind::Sftp(_) | TabKind::Desktop(_) => true,
-            TabKind::Docker(v) => v.read(cx).is_remote(),
-            TabKind::Logs(_) => false,
-        }
+        tab.panes.iter().any(|p| match p.view().map(|v| &v.kind) {
+            Some(ViewKind::Docker(v)) => v.read(cx).is_remote(),
+            Some(ViewKind::Logs(_)) => false,
+            _ => true,
+        })
     }
 
     /// Quit, unless the setting is on and sessions are still open.
@@ -233,7 +202,7 @@ impl Workspace {
             }
             self.settings_changed(cx);
         }
-        let Some(ix) = self.tabs.iter().position(|t| t.id == id) else {
+        let Some(ix) = self.tab_index(id) else {
             cx.notify();
             return;
         };
@@ -251,24 +220,13 @@ impl Workspace {
             return privacy::redact(name).into_owned();
         }
         let text = privacy::redact(&tab.label).into_owned();
-        if let TabKind::Terminal(t) = &tab.kind
-            && let Some(p) = t.panes.get(t.focused).and_then(PaneView::shell)
+        if let Some(p) = tab.panes.get(tab.focused).and_then(PaneView::shell)
             && let Some(title) = p.view.read(cx).title()
             && !title.is_empty()
         {
             return format!("{text} · {}", privacy::redact(&title));
         }
         text
-    }
-
-    pub(super) fn tab_icon(kind: &TabKind) -> &'static str {
-        match kind {
-            TabKind::Terminal(_) => "terminal",
-            TabKind::Docker(_) => "container",
-            TabKind::Desktop(_) => "monitor",
-            TabKind::Sftp(_) => "folder",
-            TabKind::Logs(_) => "logs",
-        }
     }
 
     pub(super) fn tab_width(&self, window_w: Pixels) -> (f32, bool) {
@@ -301,8 +259,8 @@ impl Workspace {
         self.page == Page::Tab
             && window.is_fullscreen()
             && matches!(
-                self.tabs.get(self.active).map(|t| &t.kind),
-                Some(TabKind::Desktop(_))
+                self.tabs.get(self.active).and_then(Tab::single_view),
+                Some(ViewKind::Desktop(_))
             )
     }
 
@@ -421,7 +379,7 @@ impl Workspace {
                                 "tab-list",
                                 "chevron-down",
                                 format!("All tabs ({})", self.tabs.len()),
-                                if self.tab_list.is_some() {
+                                if matches!(self.menu, Some((Menu::TabList, _))) {
                                     accent_text()
                                 } else {
                                     palette().muted
@@ -476,10 +434,7 @@ impl Workspace {
         let active = self.page == Page::Tab && ix == self.active;
         let text = Self::tab_text(tab, cx);
         let compact = tab.pinned && self.rename_field(tab.id).is_none();
-        let panes = match &tab.kind {
-            TabKind::Terminal(t) => t.panes.len(),
-            _ => 1,
-        };
+        let panes = tab.panes.len();
         let id = tab.id;
         let strip_x = if left { CONTROLS_W } else { 0. } + HOME_W;
         let x = self
@@ -566,11 +521,11 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |t, ev: &MouseDownEvent, w, cx| {
-                    t.open_tab_menu(id, ev.position, w, cx)
+                    t.open_menu(Menu::Tab(id), ev.position, w, cx)
                 }),
             )
             .child(icon(
-                Self::tab_icon(&tab.kind),
+                tab.icon(),
                 13.,
                 if active {
                     accent_text()
@@ -622,13 +577,7 @@ impl Workspace {
     fn titlebar_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let prefs = crate::prefs::get();
         let mut session: Vec<AnyElement> = self.latency_label().into_iter().collect();
-        if prefs.show_split_button()
-            && self.page == Page::Tab
-            && matches!(
-                self.tabs.get(self.active).map(|t| &t.kind),
-                Some(TabKind::Terminal(_))
-            )
-        {
+        if prefs.show_split_button() && self.active_terminal().is_some() {
             session.push(
                 icon_button(
                     "split-btn",
@@ -648,8 +597,8 @@ impl Workspace {
         }
         if self.page == Page::Tab
             && matches!(
-                self.tabs.get(self.active).map(|t| &t.kind),
-                Some(TabKind::Desktop(_))
+                self.tabs.get(self.active).and_then(Tab::single_view),
+                Some(ViewKind::Desktop(_))
             )
         {
             session.push(
@@ -804,40 +753,26 @@ impl Workspace {
 
     /// The page under the tab bar. `width` is the window's, for the hosts page layout.
     pub(super) fn content(&self, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
-        match (self.page, &self.settings) {
-            (Page::Settings, Some(v)) => return v.clone().into_any_element(),
-            (Page::Tab, _) if !self.tabs.is_empty() => {}
+        let tab = match (self.page, self.tabs.get(self.active), &self.settings) {
+            (Page::Settings, _, Some(v)) => return v.clone().into_any_element(),
+            (Page::Tab, Some(tab), _) => tab,
             _ => return self.home_view(width, cx),
-        }
-        match self.tabs.get(self.active).map(|t| &t.kind) {
-            Some(TabKind::Terminal(t)) if t.panes.len() == 1 => div()
+        };
+        match tab.panes.as_slice() {
+            [pane @ PaneView::Shell(shell)] => div()
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().flex_1().min_h_0().child(t.panes[0].element()))
+                .child(div().flex_1().min_h_0().child(pane.element()))
                 .children(
-                    t.panes[0]
-                        .shell()
-                        .and_then(|s| s.conn.as_ref())
+                    shell
+                        .conn
+                        .as_ref()
                         .and_then(|c| self.pane_stats_bar(c, self.content_width())),
                 )
                 .into_any_element(),
-            Some(TabKind::Terminal(t)) => self.split_view(t, cx),
-            Some(TabKind::Docker(v)) => v.clone().into_any_element(),
-            Some(TabKind::Desktop(v)) => v.clone().into_any_element(),
-            Some(TabKind::Sftp(v)) => v.clone().into_any_element(),
-            Some(TabKind::Logs(v)) => v.clone().into_any_element(),
-            None => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .items_center()
-                .justify_center()
-                .text_color(c(palette().placeholder))
-                .child(icon("terminal", 28., palette().active))
-                .child("Pick a host to open a shell")
-                .into_any_element(),
+            [pane] => pane.element(),
+            _ => self.split_view(tab, cx),
         }
     }
 }

@@ -75,21 +75,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let found = self
-            .tabs
-            .iter()
-            .enumerate()
-            .find_map(|(i, t)| match &t.kind {
-                TabKind::Terminal(tt) => tt
-                    .panes
-                    .iter()
-                    .position(|p| {
-                        p.shell()
-                            .is_some_and(|p| p.view.entity_id() == view.entity_id())
-                    })
-                    .map(|p| (i, p)),
-                _ => None,
-            });
+        let found = self.tabs.iter().enumerate().find_map(|(i, t)| {
+            t.panes
+                .iter()
+                .position(|p| {
+                    p.shell()
+                        .is_some_and(|p| p.view.entity_id() == view.entity_id())
+                })
+                .map(|p| (i, p))
+        });
         if let Some((ix, pane)) = found {
             self.do_close(ix, Some(pane), window, cx);
         }
@@ -197,10 +191,6 @@ impl Workspace {
     fn pane_of(&mut self, view: &gpui::WeakEntity<TerminalView>) -> Option<&mut Pane> {
         self.tabs
             .iter_mut()
-            .filter_map(|t| match &mut t.kind {
-                TabKind::Terminal(tt) => Some(tt),
-                _ => None,
-            })
             .flat_map(|tt| tt.panes.iter_mut().filter_map(PaneView::shell_mut))
             .find(|p| p.view.entity_id() == view.entity_id())
     }
@@ -224,7 +214,7 @@ impl Workspace {
         if account.is_empty() {
             return Self::reattach_local(view, window, cx);
         }
-        let found = match self.cfg.hosts.iter().find(|h| h.account() == account) {
+        let found = match self.cfg.host(&account) {
             Some(h) => Some((h.clone(), None)),
             None => self
                 .quick

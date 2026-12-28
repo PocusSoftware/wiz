@@ -24,9 +24,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.tab_list = Some(point(at.x, px(TITLEBAR_H)));
-        window.focus(&self.focus, cx);
-        cx.notify();
+        self.open_menu(Menu::TabList, point(at.x, px(TITLEBAR_H)), window, cx);
     }
 
     pub(super) fn tab_list_view(&self, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
@@ -41,17 +39,12 @@ impl Workspace {
                     .and_then(|g| self.group(g))
                     .map(|g| privacy::redact(&g.name).into_owned())
                     .unwrap_or_default();
-                menu_row(
-                    ("tl-tab", ix),
-                    Self::tab_icon(&tab.kind),
-                    Self::tab_text(tab, cx),
-                    group,
-                )
-                .when(active, |d| d.text_color(c(accent_text())))
-                .on_click(cx.listener(move |t, _, w, cx| {
-                    t.tab_list = None;
-                    t.select_tab(ix, w, cx);
-                }))
+                menu_row(("tl-tab", ix), tab.icon(), Self::tab_text(tab, cx), group)
+                    .when(active, |d| d.text_color(c(accent_text())))
+                    .on_click(cx.listener(move |t, _, w, cx| {
+                        t.menu = None;
+                        t.select_tab(ix, w, cx);
+                    }))
             })
             .collect();
         self.menu_overlay(usize::MAX - 2, at, Anchor::TopRight, 280., items, cx)

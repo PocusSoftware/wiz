@@ -17,7 +17,7 @@ impl PaneView {
         }
     }
 
-    pub(super) fn tab(&self) -> Option<&Tab> {
+    pub(super) fn view(&self) -> Option<&ViewPane> {
         match self {
             PaneView::Shell(_) => None,
             PaneView::View(t) => Some(t),
@@ -35,9 +35,10 @@ impl PaneView {
         match self {
             PaneView::Shell(p) => p.view.focus_handle(cx),
             PaneView::View(t) => match &t.kind {
-                TabKind::Sftp(v) => v.focus_handle(cx),
-                TabKind::Logs(v) => v.focus_handle(cx),
-                _ => t.focus.clone(),
+                ViewKind::Sftp(v) => v.focus_handle(cx),
+                ViewKind::Logs(v) => v.focus_handle(cx),
+                ViewKind::Desktop(v) => v.focus_handle(cx),
+                ViewKind::Docker(_) => t.focus.clone(),
             },
         }
     }
@@ -50,7 +51,7 @@ impl PaneView {
                 .title()
                 .filter(|t| !t.is_empty())
                 .map_or_else(|| "shell".into(), |t| privacy::redact(&t).into_owned()),
-            PaneView::View(t) => privacy::redact(t.name.as_ref().unwrap_or(&t.label)).into_owned(),
+            PaneView::View(t) => privacy::redact(&t.label).into_owned(),
         }
     }
 
@@ -58,21 +59,20 @@ impl PaneView {
         match self {
             PaneView::Shell(p) => p.view.clone().into_any_element(),
             PaneView::View(t) => match &t.kind {
-                TabKind::Terminal(_) => div().into_any_element(),
-                TabKind::Docker(v) => div()
+                ViewKind::Docker(v) => div()
                     .size_full()
                     .track_focus(&t.focus)
                     .child(v.clone())
                     .into_any_element(),
-                TabKind::Desktop(v) => v.clone().into_any_element(),
-                TabKind::Sftp(v) => v.clone().into_any_element(),
-                TabKind::Logs(v) => v.clone().into_any_element(),
+                ViewKind::Desktop(v) => v.clone().into_any_element(),
+                ViewKind::Sftp(v) => v.clone().into_any_element(),
+                ViewKind::Logs(v) => v.clone().into_any_element(),
             },
         }
     }
 }
 
-impl TermTab {
+impl Tab {
     pub(super) fn focused_shell(&self) -> Option<&Pane> {
         self.panes
             .get(self.focused)
@@ -80,32 +80,20 @@ impl TermTab {
             .or_else(|| self.panes.iter().find_map(PaneView::shell))
     }
 
-    pub(super) fn new(panes: Vec<PaneView>) -> Self {
-        Self {
-            panes,
-            focused: 0,
-            layout: vec![vec![0]],
-            cols: vec![Spring::new(1.0)],
-            rows: vec![vec![Spring::new(1.0)]],
-            ticked: None,
-            manual: None,
-            pending: None,
-        }
-    }
-}
-
-impl Tab {
-    pub(super) fn pane_count(&self) -> usize {
-        match &self.kind {
-            TabKind::Terminal(t) => t.panes.len(),
-            _ => 1,
+    pub(super) fn single_view(&self) -> Option<&ViewKind> {
+        match self.panes.as_slice() {
+            [PaneView::View(v)] => Some(&v.kind),
+            _ => None,
         }
     }
 
-    pub(super) fn into_panes(self) -> Vec<PaneView> {
-        match self.kind {
-            TabKind::Terminal(t) => t.panes,
-            _ => vec![PaneView::View(Box::new(self))],
+    pub(super) fn icon(&self) -> &'static str {
+        match self.single_view() {
+            None => "terminal",
+            Some(ViewKind::Docker(_)) => "container",
+            Some(ViewKind::Desktop(_)) => "monitor",
+            Some(ViewKind::Sftp(_)) => "folder",
+            Some(ViewKind::Logs(_)) => "logs",
         }
     }
 }

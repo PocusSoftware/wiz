@@ -11,17 +11,8 @@ const SLOW_MS: u32 = 150;
 impl Workspace {
     /// The connection of the focused terminal pane, when a terminal tab is in front.
     fn focused_conn(&self) -> Option<Arc<Connection>> {
-        if self.page != Page::Tab {
-            return None;
-        }
-        match &self.tabs.get(self.active)?.kind {
-            TabKind::Terminal(t) => t
-                .panes
-                .get(t.focused)
-                .and_then(PaneView::shell)
-                .and_then(|p| p.conn.clone()),
-            _ => None,
-        }
+        let t = self.active_terminal()?;
+        t.panes.get(t.focused)?.shell()?.conn.clone()
     }
 
     /// Ping the focused connection every few seconds, for as long as the window lives. Only

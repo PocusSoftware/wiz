@@ -245,10 +245,7 @@ fn high((used, total): (u64, u64)) -> bool {
 
 impl Workspace {
     fn tab_conns(&self) -> Vec<Arc<Connection>> {
-        if self.page != Page::Tab {
-            return Vec::new();
-        }
-        let Some(TabKind::Terminal(t)) = self.tabs.get(self.active).map(|t| &t.kind) else {
+        let Some(t) = self.active_terminal() else {
             return Vec::new();
         };
         let mut out: Vec<Arc<Connection>> = Vec::new();

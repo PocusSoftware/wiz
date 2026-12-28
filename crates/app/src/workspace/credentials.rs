@@ -153,7 +153,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let account = host.account();
-        let saved = self.cfg.hosts.iter().any(|h| h.account() == account);
+        let saved = self.cfg.host(&account).is_some();
         if save && !saved {
             self.with_secrets(
                 move |this, window, cx| {

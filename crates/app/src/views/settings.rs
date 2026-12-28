@@ -12,7 +12,7 @@ use gpui::{
     KeyDownEvent, PathPromptOptions, Render, SharedString, Window, div, prelude::*, px,
 };
 use wiz_core::config::{
-    Appearance, BLUR_DEFAULT, Contrast, Settings, Snippet, TINT_DEFAULT, WindowControls,
+    Appearance, BLUR_DEFAULT, Contrast, Settings, Snippets, TINT_DEFAULT, WindowControls,
 };
 use wiz_core::secrets::{self, Store};
 
@@ -120,7 +120,7 @@ pub struct SettingsView {
     recording: Option<(&'static str, gpui::Subscription)>,
     /// Why the last typed shortcut was refused.
     shortcut_note: Option<SharedString>,
-    snippets: Vec<Snippet>,
+    snippets: Snippets,
     snippet_name: Entity<TextInput>,
     snippet_command: Entity<TextInput>,
     /// Index of the snippet the form is editing, `None` when it adds a new one.
@@ -200,7 +200,7 @@ impl SettingsView {
             error: None,
             recording: None,
             shortcut_note: None,
-            snippets: Vec::new(),
+            snippets: Snippets::default(),
             snippet_name: make("Disk usage", cx),
             snippet_command: make("df -h", cx),
             editing: None,
@@ -258,24 +258,24 @@ impl SettingsView {
     /// Fill the text fields from the current settings.
     pub fn load_inputs(&self, cx: &mut Context<Self>) {
         let s = prefs::get();
-        let ui = s.ui_font.clone().unwrap_or_default();
-        let term = s.terminal_font.clone().unwrap_or_default();
-        let extra = s.extra_mask().join(", ");
-        let pats = s.secret_file_patterns().join(", ");
-        self.ui_font.update(cx, |i, _| i.set_value(&ui));
-        self.terminal_font.update(cx, |i, _| i.set_value(&term));
-        self.extra_mask.update(cx, |i, _| i.set_value(&extra));
-        self.patterns.update(cx, |i, _| i.set_value(&pats));
-        let editor = s.editor_app();
-        self.editor.update(cx, |i, _| i.set_value(&editor));
-        let socket = s.agent_socket();
-        self.agent_socket.update(cx, |i, _| i.set_value(&socket));
+        for (input, value) in [
+            (&self.ui_font, s.ui_font.as_deref().unwrap_or_default()),
+            (
+                &self.terminal_font,
+                s.terminal_font.as_deref().unwrap_or_default(),
+            ),
+            (&self.extra_mask, &s.extra_mask().join(", ")),
+            (&self.patterns, &s.secret_file_patterns().join(", ")),
+            (&self.editor, &s.editor_app()),
+            (&self.agent_socket, &s.agent_socket()),
+        ] {
+            input.update(cx, |i, _| i.set_value(value));
+        }
         self.accent.update(cx, |p, cx| p.load(cx));
         self.tint.update(cx, |p, cx| p.load(cx));
-        let amount = s.blur_amount();
-        self.blur.update(cx, |b, _| b.set_value(amount));
-        let tint_amount = s.blur_tint_amount();
-        self.tint_amount.update(cx, |b, _| b.set_value(tint_amount));
+        self.blur.update(cx, |b, _| b.set_value(s.blur_amount()));
+        self.tint_amount
+            .update(cx, |b, _| b.set_value(s.blur_tint_amount()));
     }
 
     fn sync_inputs(&mut self, cx: &mut Context<Self>) {
@@ -290,10 +290,10 @@ impl SettingsView {
         }
         let socket = self.agent_socket.read(cx).value().trim().to_string();
         self.apply(cx, move |s| {
-            s.ui_font = (!ui.is_empty()).then(|| ui.clone());
-            s.terminal_font = (!term.is_empty()).then(|| term.clone());
-            s.extra_mask = Some(extra.clone());
-            s.secret_file_patterns = Some(pats.clone());
+            s.ui_font = (!ui.is_empty()).then_some(ui);
+            s.terminal_font = (!term.is_empty()).then_some(term);
+            s.extra_mask = Some(extra);
+            s.secret_file_patterns = Some(pats);
             s.editor_app = Some(editor);
             s.agent_socket = Some(socket);
         });
@@ -353,7 +353,6 @@ impl SettingsView {
     }
 
     fn toggle(
-        &self,
         id: &'static str,
         label: &str,
         desc: &str,
@@ -392,55 +391,50 @@ impl SettingsView {
         .detach();
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one setting row: label, text, value, range and setter"
-    )]
     fn stepper(
-        &self,
         id: &'static str,
         label: &str,
         desc: &str,
         value: u32,
-        (min, max, step): (u32, u32, u32),
-        unit: &str,
+        (min, max, step, unit): (u32, u32, u32, &str),
         set: fn(&mut Settings, u32),
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let dec = value.saturating_sub(step).max(min);
         let inc = (value + step).min(max);
+        let text = if value == 0 {
+            "Off".to_string()
+        } else if unit.is_empty() {
+            value.to_string()
+        } else {
+            format!("{value} {unit}")
+        };
         Self::row(
             label,
             desc,
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    icon_button((id, 0usize), "minus", "Decrease", palette().muted).on_click(
-                        cx.listener(move |t, _, _, cx| t.apply(cx, move |s| set(s, dec))),
-                    ),
-                )
-                .child(
-                    div()
-                        .w(px(96.))
-                        .flex()
-                        .justify_center()
-                        // Zero means "off" for steppers that allow it (keep-alive, timeout).
-                        .child(if value == 0 {
-                            "Off".to_string()
-                        } else if unit.is_empty() {
-                            value.to_string()
-                        } else {
-                            format!("{value} {unit}")
-                        }),
-                )
-                .child(
-                    icon_button((id, 1usize), "plus", "Increase", palette().muted).on_click(
-                        cx.listener(move |t, _, _, cx| t.apply(cx, move |s| set(s, inc))),
-                    ),
-                ),
+            Self::number_control(id, text, dec, inc, set, cx),
         )
+    }
+
+    fn number_control(
+        id: &'static str,
+        text: String,
+        dec: u32,
+        inc: u32,
+        set: fn(&mut Settings, u32),
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let adjust = |index: usize, icon, hint, value| {
+            icon_button((id, index), icon, hint, palette().muted)
+                .on_click(cx.listener(move |t, _, _, cx| t.apply(cx, move |s| set(s, value))))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(adjust(0, "minus", "Decrease", dec))
+            .child(div().w(px(96.)).flex().justify_center().child(text))
+            .child(adjust(1, "plus", "Increase", inc))
     }
 
     fn zoom_row(&self, s: &Settings, cx: &mut Context<Self>) -> gpui::Div {
@@ -484,52 +478,27 @@ impl SettingsView {
         )
     }
 
-    /// Like `stepper`, but steps through fixed `choices` (for ranges where linear steps are
-    /// useless, like speeds from 128 KB/s to 100 MB/s).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one setting row: label, text, value, range and setter"
-    )]
-    fn choice(
-        &self,
-        id: &'static str,
-        label: &str,
-        desc: &str,
-        value: u32,
-        choices: &[u32],
-        show: fn(u32) -> String,
-        set: fn(&mut Settings, u32),
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let dec = choices
-            .iter()
-            .rev()
-            .find(|c| **c < value)
-            .copied()
-            .unwrap_or(choices[0]);
-        let inc = choices
-            .iter()
-            .find(|c| **c > value)
-            .copied()
-            .unwrap_or(*choices.last().unwrap());
-        Self::row(
-            label,
-            desc,
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    icon_button((id, 0usize), "minus", "Lower", palette().muted).on_click(
-                        cx.listener(move |t, _, _, cx| t.apply(cx, move |s| set(s, dec))),
-                    ),
-                )
-                .child(div().w(px(96.)).flex().justify_center().child(show(value)))
-                .child(
-                    icon_button((id, 1usize), "plus", "Higher", palette().muted).on_click(
-                        cx.listener(move |t, _, _, cx| t.apply(cx, move |s| set(s, inc))),
-                    ),
-                ),
+    fn transfer_limit(value: u32, cx: &mut Context<Self>) -> gpui::Div {
+        const LIMITS: [u32; 11] = [
+            0, 128, 256, 512, 1024, 2048, 5120, 10240, 25600, 51200, 102400,
+        ];
+        let dec = LIMITS.into_iter().rev().find(|&v| v < value).unwrap_or(0);
+        let inc = LIMITS
+            .into_iter()
+            .find(|&v| v > value)
+            .unwrap_or(LIMITS[LIMITS.len() - 1]);
+        let text = match value {
+            0 => "Off".to_string(),
+            v if v < 1024 => format!("{v} KB/s"),
+            v => format!("{} MB/s", v / 1024),
+        };
+        Self::number_control(
+            "f-limit",
+            text,
+            dec,
+            inc,
+            |s, v| s.transfer_limit_kbps = Some(v),
+            cx,
         )
     }
 
@@ -664,7 +633,7 @@ impl SettingsView {
             button("s-import", "Import")
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Import))),
         ));
-        d = d.child(self.toggle(
+        d = d.child(Self::toggle(
             "s-key-hint",
             "Key type tip",
             "In the host form, mention that OpenSSH now makes ECDSA P-384 keys when an \

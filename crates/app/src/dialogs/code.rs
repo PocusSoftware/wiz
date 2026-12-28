@@ -7,9 +7,10 @@ use gpui::{
 };
 use wiz_core::session::Question;
 
+use super::{actions, field};
 use crate::theme::*;
 use crate::widgets::input::TextInput;
-use crate::widgets::{button, close_button, dialog, dialog_header, label, primary_button};
+use crate::widgets::{close_button, dialog, dialog_header};
 
 pub enum CodeEvent {
     Answered(Vec<String>),
@@ -120,29 +121,14 @@ impl Render for CodeDialog {
                         .child(self.text.clone()),
                 )
             })
-            .children(self.fields.iter().map(|(name, input)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(label(name))
-                    .child(input.clone())
-            }))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        button("code-cancel", "Cancel")
-                            .tab_index(1)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(CodeEvent::Cancelled))),
-                    )
-                    .child(
-                        primary_button("code-ok", "Continue")
-                            .tab_index(1)
-                            .on_click(cx.listener(|t, _, _, cx| t.submit(cx))),
-                    ),
-            )
+            .children(self.fields.iter().map(|(name, input)| field(name, input)))
+            .child(actions(
+                "code-cancel",
+                "code-ok",
+                "Continue",
+                |cx| cx.emit(CodeEvent::Cancelled),
+                Self::submit,
+                cx,
+            ))
     }
 }

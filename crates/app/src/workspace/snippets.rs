@@ -8,7 +8,7 @@ impl Workspace {
         if self.modal_open() {
             return;
         }
-        if self.page != Page::Tab || !matches!(self.tabs[self.active].kind, TabKind::Terminal(_)) {
+        if self.active_terminal().is_none() {
             self.set_status("Open a terminal to paste a snippet into.", false);
             cx.notify();
             return;
@@ -30,11 +30,7 @@ impl Workspace {
 
     /// Paste into the pane of the terminal tab in front that has focus.
     fn paste_into_focused(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
-        let Some(Tab {
-            kind: TabKind::Terminal(t),
-            ..
-        }) = self.tabs.get(self.active)
-        else {
+        let Some(t) = self.active_terminal() else {
             return;
         };
         let Some(view) = t.panes[Self::focused_pane(t, window, cx)]

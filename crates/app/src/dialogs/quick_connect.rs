@@ -5,15 +5,13 @@ use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     Render, SharedString, Window, div, prelude::*,
 };
-use wiz_core::config::{AuthMethod, Host, Protocol, parse_target};
+use wiz_core::config::{AuthMethod, Host, parse_target};
 use wiz_core::secrets::Secret;
 use wiz_core::session::Credentials;
 
-use crate::theme::*;
+use super::{actions, choice, field};
 use crate::widgets::input::{Hide, TextInput};
-use crate::widgets::{
-    button, checkbox, close_button, dialog, dialog_header, label, primary_button,
-};
+use crate::widgets::{checkbox, close_button, dialog, dialog_header};
 
 pub enum QuickEvent {
     Connect {
@@ -122,25 +120,7 @@ impl QuickConnect {
             let pw = Secret::new(pw).map_err(|e| e.to_string())?;
             (AuthMethod::Password, Credentials::Password(pw))
         };
-        let host = Host {
-            name: format!("{user}@{host}"),
-            host,
-            port,
-            user,
-            group: None,
-            pinned: false,
-            jump: None,
-            os: None,
-            logo: None,
-            tags: Vec::new(),
-            startup: None,
-            forward_agent: false,
-            forward_x11: false,
-            forwards: Vec::new(),
-            protocol: Protocol::Ssh,
-            domain: None,
-            auth,
-        };
+        let host = Host::new(format!("{user}@{host}"), host, port, user, auth);
         host.validate()?;
         Ok((host, creds))
     }
@@ -152,26 +132,16 @@ impl Focusable for QuickConnect {
     }
 }
 
-fn field(name: &str, input: &Entity<TextInput>) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(label(name))
-        .child(input.clone())
-}
-
 impl Render for QuickConnect {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key_mode = self.key_mode;
-        let tab = |id: &'static str, text: &str, active: bool, mode: bool| {
-            button(id, text)
-                .tab_index(1)
-                .when(active, |b| b.bg(c(accent())).text_color(c(on_accent())))
-                .on_click(cx.listener(move |t, _: &ClickEvent, _, cx| {
+        let tab = |id: &'static str, text: &str, mode: bool| {
+            choice(id, text, key_mode == mode).on_click(cx.listener(
+                move |t, _: &ClickEvent, _, cx| {
                     t.key_mode = mode;
                     cx.notify();
-                }))
+                },
+            ))
         };
         let store = wiz_core::secrets::store().label();
         div()
@@ -198,8 +168,8 @@ impl Render for QuickConnect {
                 div()
                     .flex()
                     .gap_1()
-                    .child(tab("qc-pw", "Password", !key_mode, false))
-                    .child(tab("qc-key", "SSH key", key_mode, true)),
+                    .child(tab("qc-pw", "Password", false))
+                    .child(tab("qc-key", "SSH key", true)),
             )
             .when(!key_mode, |d| d.child(field("Password", &self.password)))
             .when(key_mode, |d| {
@@ -218,25 +188,15 @@ impl Render for QuickConnect {
                     cx.notify();
                 })),
             )
-            .when_some(self.error.clone(), |d, e| {
-                d.child(div().text_xs().text_color(c(palette().red)).child(e))
-            })
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        button("qc-cancel", "Cancel")
-                            .tab_index(1)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(QuickEvent::Cancelled))),
-                    )
-                    .child(
-                        primary_button("qc-go", "Connect")
-                            .tab_index(1)
-                            .on_click(cx.listener(|t, _, _, cx| t.submit(cx))),
-                    ),
-            )
+            .children(self.error.clone().map(super::error))
+            .child(actions(
+                "qc-cancel",
+                "qc-go",
+                "Connect",
+                |cx| cx.emit(QuickEvent::Cancelled),
+                Self::submit,
+                cx,
+            ))
     }
 }
 

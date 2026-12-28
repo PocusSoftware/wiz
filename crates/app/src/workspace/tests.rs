@@ -1,6 +1,6 @@
 //! Split layout rules, and UI flows driven headless through gpui's test platform.
 
-use std::sync::{MutexGuard, OnceLock};
+use std::sync::MutexGuard;
 
 use gpui::{TestAppContext, VisualTestContext, size};
 use wiz_core::config::Settings;
@@ -57,48 +57,23 @@ fn directional_splits_place_the_new_pane_beside_its_anchor() {
     assert_eq!(without(grid, 1), vec![vec![0, 1]]);
 }
 
-// ---------- UI flows, driven headless through gpui's test platform ----------
-//
-// The secret store, settings and config dir are process-wide, so these run one at a
-// time against one temporary config dir. Steps that talk to the SSH test servers
-// (docker/compose.yml) need WIZ_DOCKER_TESTS=1.
-
-static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
-
-fn setup() -> MutexGuard<'static, ()> {
-    let guard = crate::testing::GLOBALS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let dir = DIR.get_or_init(|| tempfile::tempdir().unwrap());
-    // SAFETY: tests touching the environment hold GLOBALS, nothing else reads it meanwhile.
-    unsafe { std::env::set_var("WIZ_CONFIG_DIR", dir.path()) };
-    for f in [
-        "hosts.enc",
-        "hosts.toml",
-        "snippets.enc",
-        "restore.enc",
-        "secrets.toml",
-        "settings.toml",
-        "host_keys",
-        "rdp_certificates",
-        "snippets.toml",
-        "known_hosts",
-        "rdp_known_hosts",
-        "restore.json",
-    ] {
-        let _ = std::fs::remove_file(dir.path().join(f));
-    }
+fn setup() -> (MutexGuard<'static, ()>, tempfile::TempDir) {
+    let config = crate::testing::temp_config();
     secrets::lock();
     crate::prefs::init(Settings {
         secret_store: Some("file".into()),
         ..Settings::default()
     });
     crate::testing::open_secrets();
-    guard
+    config
 }
 
 fn docker() -> bool {
     std::env::var("WIZ_DOCKER_TESTS").is_ok()
+}
+
+fn docker_setup() -> Option<(MutexGuard<'static, ()>, tempfile::TempDir)> {
+    docker().then(setup)
 }
 
 fn open_root(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -139,7 +114,7 @@ fn wait(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let status = root.read_with(cx, |r, _| r.status.clone());
+    let status = status(root, cx);
     panic!("timed out waiting for {what} (status: {status:?})");
 }
 
@@ -147,38 +122,13 @@ fn status(root: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |r, _| {
         r.status
             .as_ref()
-            .map(|s| s.0.to_string())
+            .map(|s| s.message.to_string())
             .unwrap_or_default()
     })
 }
 
-fn term(r: &Workspace) -> Option<&TermTab> {
-    match r.tabs.get(r.active).map(|t| &t.kind) {
-        Some(TabKind::Terminal(t)) => Some(t),
-        _ => None,
-    }
-}
-
 fn test_host(user: &str) -> Host {
-    Host {
-        name: "test".into(),
-        host: "127.0.0.1".into(),
-        port: 2222,
-        user: user.into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Password,
-    }
+    Host::new("test", "127.0.0.1", 2222, user, AuthMethod::Password)
 }
 
 #[gpui::test]
@@ -233,11 +183,7 @@ fn snippets_need_a_terminal_in_front(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn close_all_ends_the_sessions_that_block_quitting(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     cx.dispatch_action(QuickConnect);
     type_text(cx, "tester@127.0.0.1:2222");
@@ -245,7 +191,7 @@ fn close_all_ends_the_sessions_that_block_quitting(cx: &mut TestAppContext) {
     type_text(cx, "hunter2");
     cx.simulate_keystrokes("enter");
     wait(cx, &root, "the quick connect shell", |r, _| {
-        term(r).is_some()
+        r.active_terminal().is_some()
     });
     root.update_in(cx, Workspace::request_quit);
     assert_eq!(root.read_with(cx, |r, _| r.quit_notice), Some(1));
@@ -258,11 +204,7 @@ fn close_all_ends_the_sessions_that_block_quitting(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     cx.dispatch_action(QuickConnect);
     type_text(cx, "tester@127.0.0.1:2222");
@@ -271,7 +213,7 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert!(root.read_with(cx, |r, _| !matches!(r.overlay, Some(Overlay::Quick(_)))));
     wait(cx, &root, "the quick connect shell", |r, _| {
-        term(r).is_some()
+        r.active_terminal().is_some()
     });
     root.read_with(cx, |r, _| {
         // Kept in memory for reconnects, never saved.
@@ -282,10 +224,10 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
 
     cx.dispatch_action(SplitPane);
     wait(cx, &root, "a split pane", |r, _| {
-        term(r).is_some_and(|t| t.panes.len() == 2)
+        r.active_terminal().is_some_and(|t| t.panes.len() == 2)
     });
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert_eq!(t.cols[1].target, 0.5);
         assert!(t.cols[1].value < 0.5, "{:?}", t.cols);
     });
@@ -293,19 +235,19 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
     for n in 3..=4 {
         cx.dispatch_action(SplitPane);
         wait(cx, &root, "a split pane", |r, _| {
-            term(r).is_some_and(|t| t.panes.len() == n)
+            r.active_terminal().is_some_and(|t| t.panes.len() == n)
         });
     }
     cx.run_until_parked();
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert_eq!(t.layout, vec![vec![0, 2], vec![1, 3]]);
         assert_eq!(t.cols.len(), 2);
     });
     // Dragging a pane's header onto another swaps the two; the dragged one keeps focus.
     let ids = |cx: &mut VisualTestContext| {
         root.read_with(cx, |r, _| {
-            term(r)
+            r.active_terminal()
                 .unwrap()
                 .panes
                 .iter()
@@ -317,12 +259,21 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
     root.update_in(cx, |r, w, cx| r.swap_panes(r.active, 0, 3, w, cx));
     let after = ids(cx);
     assert_eq!((after[0], after[3]), (before[3], before[0]));
-    assert_eq!(root.read_with(cx, |r, _| term(r).unwrap().focused), 3);
+    assert_eq!(
+        root.read_with(cx, |r, _| r.active_terminal().unwrap().focused),
+        3
+    );
     // The pane shortcuts go round in pane order.
     cx.dispatch_action(NextPane);
-    assert_eq!(root.read_with(cx, |r, _| term(r).unwrap().focused), 0);
+    assert_eq!(
+        root.read_with(cx, |r, _| r.active_terminal().unwrap().focused),
+        0
+    );
     cx.dispatch_action(PrevPane);
-    assert_eq!(root.read_with(cx, |r, _| term(r).unwrap().focused), 3);
+    assert_eq!(
+        root.read_with(cx, |r, _| r.active_terminal().unwrap().focused),
+        3
+    );
 
     // A fifth is refused.
     cx.dispatch_action(SplitPane);
@@ -342,7 +293,7 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
         });
         r.drag_divider(gpui::point(px(0.), px(300.)), w, cx);
         r.pane_drag = None;
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         let shares = |s: &[Spring]| s.iter().map(|s| s.target).collect::<Vec<_>>();
         let (cols, rows) = (shares(&t.cols), shares(&t.rows[1]));
         assert!((cols[0] - 0.6).abs() < 0.01, "{cols:?}");
@@ -356,12 +307,12 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1400.), px(250.)));
     cx.run_until_parked();
     root.read_with(cx, |r, _| {
-        assert_eq!(term(r).unwrap().layout.len(), 4);
+        assert_eq!(r.active_terminal().unwrap().layout.len(), 4);
     });
     cx.simulate_resize(size(px(600.), px(250.)));
     cx.run_until_parked();
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert_eq!(t.layout, grid_layout(4));
         assert_eq!(t.panes.len(), 4);
     });
@@ -375,7 +326,9 @@ fn quick_connect_opens_shell_then_split_grid(cx: &mut TestAppContext) {
     cx.dispatch_action(SplitPane);
     cx.run_until_parked();
     assert!(status(&root, cx).contains("too small"));
-    root.read_with(cx, |r, _| assert_eq!(term(r).unwrap().panes.len(), 1));
+    root.read_with(cx, |r, _| {
+        assert_eq!(r.active_terminal().unwrap().panes.len(), 1)
+    });
 }
 
 #[gpui::test]
@@ -383,7 +336,7 @@ fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
     let _g = setup();
     // An older Wiz's plaintext host list, and no secrets file yet to keep the key in.
     secrets::lock();
-    let dir = DIR.get().unwrap().path();
+    let dir = wiz_core::config_dir().unwrap();
     std::fs::remove_file(dir.join("secrets.toml")).unwrap();
     let legacy = dir.join("hosts.toml");
     std::fs::write(
@@ -458,7 +411,7 @@ fn secrets_file_unlock_lock_change_and_switch(cx: &mut TestAppContext) {
     if docker() {
         root.update_in(cx, |r, w, cx| r.open_host(0, Open::Shell, w, cx));
         wait(cx, &root, "a shell from the secrets file", |r, _| {
-            term(r).is_some()
+            r.active_terminal().is_some()
         });
     }
 
@@ -625,7 +578,7 @@ fn quick_connect_save_as_host_stores_secret(cx: &mut TestAppContext) {
     assert_eq!(saved.hosts, vec![host.clone()]);
     if docker() {
         wait(cx, &root, "the saved host's shell", |r, _| {
-            term(r).is_some()
+            r.active_terminal().is_some()
         });
     }
     // Same target again with "save": not duplicated.
@@ -689,7 +642,7 @@ fn status_messages_hide_after_a_while(cx: &mut TestAppContext) {
     let (root, cx) = open_root(cx);
     let shown = |root: &Entity<Workspace>, cx: &mut VisualTestContext| {
         cx.run_until_parked();
-        root.read_with(cx, |r, _| r.status.as_ref().map(|s| s.0.to_string()))
+        root.read_with(cx, |r, _| r.status.as_ref().map(|s| s.message.to_string()))
     };
 
     root.update(cx, |r, cx| {
@@ -726,7 +679,7 @@ fn status_messages_hide_after_a_while(cx: &mut TestAppContext) {
 fn logs_tab(root: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str) {
     root.update_in(cx, |r, w, cx| {
         let view = cx.new(|cx| LogView::new(Backend::Local, name.into(), cx));
-        r.push_tab(name.into(), TabKind::Logs(view), None, w, cx);
+        r.open_view(name.into(), ViewKind::Logs(view), None, None, w, cx);
     });
 }
 
@@ -753,13 +706,12 @@ fn any_tabs_merge_into_a_split_and_come_apart_again(cx: &mut TestAppContext) {
     logs_tab(&root, cx, "web");
     logs_tab(&root, cx, "db");
     let (web, db) = root.read_with(cx, |r, _| (r.tabs[0].id, r.tabs[1].id));
+    root.update(cx, |r, cx| r.toggle_pin_tab(web, cx));
     root.update_in(cx, |r, w, cx| r.merge_tab(db, web, w, cx));
     root.read_with(cx, |r, cx| {
         assert_eq!(r.tabs.len(), 1);
         assert_eq!(r.tabs[0].id, web);
-        let TabKind::Terminal(t) = &r.tabs[0].kind else {
-            panic!("not a split");
-        };
+        let t = &r.tabs[0];
         let titles: Vec<_> = t.panes.iter().map(|p| p.title(cx)).collect();
         assert_eq!(titles, ["web", "db"]);
     });
@@ -767,7 +719,9 @@ fn any_tabs_merge_into_a_split_and_come_apart_again(cx: &mut TestAppContext) {
     root.read_with(cx, |r, _| {
         assert_eq!(r.tabs.len(), 1);
         assert_eq!(r.tabs[0].label.as_ref(), "db");
-        assert!(matches!(r.tabs[0].kind, TabKind::Logs(_)));
+        assert!(r.tabs[0].pinned);
+        assert_eq!(r.tabs[0].id, web);
+        assert!(matches!(r.tabs[0].single_view(), Some(ViewKind::Logs(_))));
     });
 }
 
@@ -789,9 +743,7 @@ fn a_tab_dropped_on_the_open_tab_joins_its_split(cx: &mut TestAppContext) {
     cx.run_until_parked();
     root.read_with(cx, |r, cx| {
         assert_eq!(r.tabs.len(), 1);
-        let TabKind::Terminal(t) = &r.tabs[0].kind else {
-            panic!("not a split");
-        };
+        let t = &r.tabs[0];
         let titles: Vec<_> = t.panes.iter().map(|p| p.title(cx)).collect();
         assert_eq!(titles, ["db", "web"]);
     });
@@ -805,16 +757,18 @@ fn a_click_inside_a_docker_pane_focuses_it(cx: &mut TestAppContext) {
     logs_tab(&root, cx, "web");
     root.update_in(cx, |r, w, cx| {
         let view = cx.new(|cx| DockerView::new(Backend::Local, false, cx));
-        r.push_tab("docker".into(), TabKind::Docker(view), None, w, cx);
+        r.open_view("docker".into(), ViewKind::Docker(view), None, None, w, cx);
     });
     let (web, dock) = root.read_with(cx, |r, _| (r.tabs[0].id, r.tabs[1].id));
     root.update_in(cx, |r, w, cx| r.merge_tab(dock, web, w, cx));
-    let logs = root.update(cx, |r, cx| term(r).unwrap().panes[0].focus_handle(cx));
+    let logs = root.update(cx, |r, cx| {
+        r.active_terminal().unwrap().panes[0].focus_handle(cx)
+    });
     cx.update(|w, cx| w.focus(&logs, cx));
     cx.run_until_parked();
     let pane = |cx: &mut VisualTestContext| {
         root.update_in(cx, |r, w, cx| {
-            Workspace::focused_pane(term(r).unwrap(), w, cx)
+            Workspace::focused_pane(r.active_terminal().unwrap(), w, cx)
         })
     };
     assert_eq!(pane(cx), 0);
@@ -1041,11 +995,13 @@ fn tabs_that_do_not_fit_are_flagged_and_listed(cx: &mut TestAppContext) {
     );
 
     root.update_in(cx, |r, w, cx| {
-        r.open_tab_list(gpui::point(px(900.), px(10.)), w, cx)
+        let at = gpui::point(px(900.), px(10.));
+        r.open_menu(Menu::Hosts(None), at, w, cx);
+        r.open_tab_list(at, w, cx)
     });
-    assert!(root.read_with(cx, |r, _| r.menu_open()));
+    assert!(root.read_with(cx, |r, _| matches!(r.menu, Some((Menu::TabList, _)))));
     cx.simulate_keystrokes("escape");
-    assert!(root.read_with(cx, |r, _| !r.menu_open()));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none()));
 
     root.update_in(cx, |r, w, cx| {
         while r.tabs.len() > 8 {
@@ -1122,10 +1078,10 @@ fn select_tab_by_number_and_pin(cx: &mut TestAppContext) {
 
     // The right-click menu closes with Escape.
     root.update_in(cx, |r, w, cx| {
-        r.open_tab_menu(a, gpui::point(px(10.), px(10.)), w, cx)
+        r.open_menu(Menu::Tab(a), gpui::point(px(10.), px(10.)), w, cx)
     });
     cx.simulate_keystrokes("escape");
-    assert!(root.read_with(cx, |r, _| r.tab_menu.is_none()));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none()));
 }
 
 #[gpui::test]
@@ -1151,7 +1107,7 @@ fn dialogs_block_clicks_behind_them(cx: &mut TestAppContext) {
         click_count: 1,
         first_mouse: false,
     });
-    assert!(root.read_with(cx, |r, _| r.tab_menu.is_none()));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none()));
     // A click inside quick connect keeps it, a click outside closes it.
     cx.simulate_click(gpui::point(px(700.), px(450.)), gpui::Modifiers::default());
     assert!(root.read_with(cx, |r, _| matches!(r.overlay, Some(Overlay::Quick(_)))));
@@ -1292,17 +1248,17 @@ fn tab_strip_by_keyboard(cx: &mut TestAppContext) {
     // moves to the front).
     cx.dispatch_action(FocusTabs);
     cx.simulate_keystrokes("shift-f10");
-    assert!(root.read_with(cx, |r, _| r.tab_menu.is_some()));
+    assert!(root.read_with(cx, |r, _| matches!(r.menu, Some((Menu::Tab(_), _)))));
     cx.simulate_keystrokes("down");
     press(cx, "enter");
-    assert!(root.read_with(cx, |r, _| r.tab_menu.is_none() && r.tabs[0].pinned));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none() && r.tabs[0].pinned));
     assert_eq!(labels(&root, cx), ["b", "a"]);
 
     // Keys the rename field inside a tab leaves alone are not for the tab either.
     let a = root.read_with(cx, |r, _| r.tabs[1].id);
     root.update_in(cx, |r, w, cx| r.start_rename(a, w, cx));
     cx.simulate_keystrokes("shift-f10");
-    assert!(root.read_with(cx, |r, _| r.tab_menu.is_none() && r.renaming.is_some()));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none() && r.renaming.is_some()));
 }
 
 #[gpui::test]
@@ -1311,8 +1267,8 @@ fn tab_moves_between_controls_and_stays_in_dialogs(cx: &mut TestAppContext) {
     let (root, cx) = open_root(cx);
     cx.update(|w, _| w.activate_window());
     logs_tab(&root, cx, "a");
-    let view = root.read_with(cx, |r, cx| match &r.tabs[0].kind {
-        TabKind::Logs(v) => v.read(cx).focus_handle(cx),
+    let view = root.read_with(cx, |r, cx| match r.tabs[0].single_view() {
+        Some(ViewKind::Logs(v)) => v.read(cx).focus_handle(cx),
         _ => unreachable!(),
     });
     // From the tab strip, Tab reaches the page content.
@@ -1454,11 +1410,7 @@ fn quick_shell(root: &Entity<Workspace>, cx: &mut VisualTestContext, tabs: usize
 
 #[gpui::test]
 fn the_connection_closes_with_its_last_tab(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     quick_shell(&root, cx, 1);
     let open = |cx: &mut VisualTestContext| {
@@ -1472,23 +1424,19 @@ fn the_connection_closes_with_its_last_tab(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn files_open_beside_the_shell(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     quick_shell(&root, cx, 1);
     root.update_in(cx, Workspace::split_files);
     wait(cx, &root, "a files pane", |r, _| {
-        term(r).is_some_and(|t| t.panes.len() == 2)
+        r.active_terminal().is_some_and(|t| t.panes.len() == 2)
     });
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert!(t.panes[0].shell().is_some());
         assert!(matches!(
-            t.panes[1].tab().map(|t| &t.kind),
-            Some(TabKind::Sftp(_))
+            t.panes[1].view().map(|v| &v.kind),
+            Some(ViewKind::Sftp(_))
         ));
         assert_eq!(t.focused, 1);
     });
@@ -1503,10 +1451,10 @@ fn a_local_terminal_opens_as_a_tab_and_beside_itself(cx: &mut TestAppContext) {
     wait(cx, &root, "a local terminal tab", |r, _| r.tabs.len() == 1);
     root.update_in(cx, Workspace::split_local_shell);
     wait(cx, &root, "a second local pane", |r, _| {
-        term(r).is_some_and(|t| t.panes.len() == 2)
+        r.active_terminal().is_some_and(|t| t.panes.len() == 2)
     });
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert!(
             t.panes
                 .iter()
@@ -1534,44 +1482,40 @@ fn directional_splits_keep_their_arrangement(cx: &mut TestAppContext) {
     wait(cx, &root, "a local terminal tab", |r, _| r.tabs.len() == 1);
     cx.dispatch_action(SplitDown);
     wait(cx, &root, "a pane below", |r, _| {
-        term(r).is_some_and(|t| t.panes.len() == 2)
+        r.active_terminal().is_some_and(|t| t.panes.len() == 2)
     });
     assert_eq!(
-        root.read_with(cx, |r, _| term(r).unwrap().layout.clone()),
+        root.read_with(cx, |r, _| r.active_terminal().unwrap().layout.clone()),
         vec![vec![0, 1]]
     );
     cx.dispatch_action(SplitLeft);
     wait(cx, &root, "a pane on the left", |r, _| {
-        term(r).is_some_and(|t| t.panes.len() == 3)
+        r.active_terminal().is_some_and(|t| t.panes.len() == 3)
     });
     assert_eq!(
-        root.read_with(cx, |r, _| term(r).unwrap().layout.clone()),
+        root.read_with(cx, |r, _| r.active_terminal().unwrap().layout.clone()),
         vec![vec![2], vec![0, 1]]
     );
     root.update_in(cx, |r, w, cx| r.close_pane(r.active, 0, w, cx));
     cx.run_until_parked();
     assert_eq!(
-        root.read_with(cx, |r, _| term(r).unwrap().layout.clone()),
+        root.read_with(cx, |r, _| r.active_terminal().unwrap().layout.clone()),
         vec![vec![1], vec![0]]
     );
 }
 
 #[gpui::test]
 fn local_docker_opens_beside_the_shell(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     quick_shell(&root, cx, 1);
     root.update_in(cx, Workspace::split_local_docker);
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert_eq!(t.panes.len(), 2);
         assert!(matches!(
-            t.panes[1].tab().map(|t| &t.kind),
-            Some(TabKind::Docker(_))
+            t.panes[1].view().map(|v| &v.kind),
+            Some(ViewKind::Docker(_))
         ));
         assert_eq!(t.focused, 1);
         assert_eq!(r.tabs.len(), 1);
@@ -1580,20 +1524,16 @@ fn local_docker_opens_beside_the_shell(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn docker_opens_beside_the_shell(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     quick_shell(&root, cx, 1);
     root.update_in(cx, Workspace::split_docker);
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert_eq!(t.panes.len(), 2);
         assert!(matches!(
-            t.panes[1].tab().map(|t| &t.kind),
-            Some(TabKind::Docker(_))
+            t.panes[1].view().map(|v| &v.kind),
+            Some(ViewKind::Docker(_))
         ));
         assert_eq!(t.focused, 1);
         assert_eq!(r.tabs.len(), 1);
@@ -1602,32 +1542,26 @@ fn docker_opens_beside_the_shell(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn files_of_another_host_open_beside_the_shell(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     quick_shell(&root, cx, 1);
     let key = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/keys/ed25519");
     root.update(cx, |r, _| {
         r.cfg.hosts.push(Host {
             port: 2223,
-            protocol: Protocol::Ssh,
-            domain: None,
             auth: AuthMethod::Key { path: key },
             ..test_host("tester")
         })
     });
     root.update_in(cx, |r, w, cx| r.split_host(0, Open::SplitSftp, w, cx));
     wait(cx, &root, "a files pane", |r, _| {
-        term(r).is_some_and(|t| t.panes.len() == 2)
+        r.active_terminal().is_some_and(|t| t.panes.len() == 2)
     });
     root.read_with(cx, |r, _| {
-        let t = term(r).unwrap();
+        let t = r.active_terminal().unwrap();
         assert!(matches!(
-            t.panes[1].tab().map(|t| &t.kind),
-            Some(TabKind::Sftp(_))
+            t.panes[1].view().map(|v| &v.kind),
+            Some(ViewKind::Sftp(_))
         ));
         assert_eq!(r.tabs.len(), 1);
     });
@@ -1635,11 +1569,7 @@ fn files_of_another_host_open_beside_the_shell(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tabs_merge_into_one_split_from_the_menu(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     quick_shell(&root, cx, 1);
     quick_shell(&root, cx, 2);
@@ -1647,15 +1577,17 @@ fn tabs_merge_into_one_split_from_the_menu(cx: &mut TestAppContext) {
 
     // The split menu opens from the keyboard and closes with Escape.
     cx.dispatch_action(SplitMenu);
-    assert!(root.read_with(cx, |r, _| r.split_menu.is_some()));
+    assert!(root.read_with(cx, |r, _| matches!(r.menu, Some((Menu::Split, _)))));
     cx.simulate_keystrokes("escape");
-    assert!(root.read_with(cx, |r, _| r.split_menu.is_none()));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none()));
     // Clicked in the tab bar, it opens under the bar at the button, clear of the window
     // buttons next to it.
     root.update_in(cx, |r, w, cx| {
         r.open_split_menu(Some(gpui::point(px(900.), px(12.))), w, cx)
     });
-    let at = root.read_with(cx, |r, _| r.split_menu).unwrap();
+    let at = root
+        .read_with(cx, |r, _| r.menu.as_ref().map(|(_, at)| *at))
+        .unwrap();
     assert_eq!(at.x, px(900.));
     assert!(at.y >= px(TITLEBAR_H), "{at:?}");
     cx.simulate_keystrokes("escape");
@@ -1665,7 +1597,7 @@ fn tabs_merge_into_one_split_from_the_menu(cx: &mut TestAppContext) {
     root.read_with(cx, |r, _| {
         assert_eq!(r.tabs.len(), 1);
         assert_eq!(r.tabs[0].id, first);
-        assert!(matches!(&r.tabs[0].kind, TabKind::Terminal(t) if t.panes.len() == 2));
+        assert_eq!(r.tabs[0].panes.len(), 2);
         assert_eq!(r.active, 0);
     });
     // Fill the tab up to four panes; a fifth is refused.
@@ -1674,7 +1606,7 @@ fn tabs_merge_into_one_split_from_the_menu(cx: &mut TestAppContext) {
         let tab = root.read_with(cx, |r, _| r.tabs[1].id);
         root.update_in(cx, |r, w, cx| r.merge_tab(tab, first, w, cx));
         root.read_with(cx, |r, _| {
-            assert!(matches!(&r.tabs[0].kind, TabKind::Terminal(t) if t.panes.len() == panes));
+            assert_eq!(r.tabs[0].panes.len(), panes);
         });
     }
     quick_shell(&root, cx, 2);
@@ -1958,8 +1890,17 @@ fn hosts_page_by_keyboard(cx: &mut TestAppContext) {
 
     // Tabs opened for a host are listed with it.
     let b = root.read_with(cx, |r, _| r.cfg.hosts[1].account());
-    logs_tab(&root, cx, "x");
-    root.update(cx, |r, _| r.tabs[0].account = Some(b.clone()));
+    root.update_in(cx, |r, w, cx| {
+        let view = cx.new(|cx| LogView::new(Backend::Local, "x".into(), cx));
+        r.open_view(
+            "x".into(),
+            ViewKind::Logs(view),
+            Some(b.clone()),
+            None,
+            w,
+            cx,
+        );
+    });
     assert_eq!(
         root.read_with(cx, |r, _| home::tabs_of(&r.tabs, &b)),
         vec![0]
@@ -2011,7 +1952,10 @@ fn host_list_menus(cx: &mut TestAppContext) {
         });
     };
     let menu = |cx: &mut VisualTestContext| {
-        root.read_with(cx, |r, _| r.hosts_menu.as_ref().map(|(_, a)| a.clone()))
+        root.read_with(cx, |r, _| match &r.menu {
+            Some((Menu::Hosts(a), _)) => Some(a.clone()),
+            _ => None,
+        })
     };
     // On a host it is that host's menu, and Escape closes it.
     right_click(cx, 90.);
@@ -2023,13 +1967,13 @@ fn host_list_menus(cx: &mut TestAppContext) {
     right_click(cx, 90.);
     cx.simulate_click(gpui::point(px(130.), px(230.)), gpui::Modifiers::default());
     cx.run_until_parked();
-    assert!(root.read_with(cx, |r, _| r.hosts_menu.is_none() && r.cfg.hosts[0].pinned));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none() && r.cfg.hosts[0].pinned));
     // Below the hosts it only adds a host.
     right_click(cx, 500.);
     assert_eq!(menu(cx), Some(None));
     cx.simulate_click(gpui::point(px(130.), px(514.)), gpui::Modifiers::default());
     cx.run_until_parked();
-    assert!(root.read_with(cx, |r, _| r.hosts_menu.is_none()
+    assert!(root.read_with(cx, |r, _| r.menu.is_none()
         && matches!(r.overlay, Some(Overlay::Form(_)))));
 }
 
@@ -2062,11 +2006,7 @@ fn settings_messages_show_in_the_status_line(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_hosts_forwards_start_with_it_and_a_taken_port_is_reported(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken_port = taken.local_addr().unwrap().port();
     let free = std::net::TcpListener::bind("127.0.0.1:0")
@@ -2086,7 +2026,7 @@ fn a_hosts_forwards_start_with_it_and_a_taken_port_is_reported(cx: &mut TestAppC
     wait(cx, &root, "the forward error", |r, _| {
         r.status
             .as_ref()
-            .is_some_and(|s| s.0.contains("can't forward port"))
+            .is_some_and(|s| s.message.contains("can't forward port"))
     });
     assert!(status(&root, cx).contains(&taken_port.to_string()));
     let mut sock = std::net::TcpStream::connect(("127.0.0.1", free)).unwrap();
@@ -2097,11 +2037,7 @@ fn a_hosts_forwards_start_with_it_and_a_taken_port_is_reported(cx: &mut TestAppC
 
 #[gpui::test]
 fn a_signal_from_the_tab_menu_ends_the_remote_shell(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let (root, cx) = open_root(cx);
     cx.dispatch_action(QuickConnect);
     type_text(cx, "tester@127.0.0.1:2222");
@@ -2109,19 +2045,19 @@ fn a_signal_from_the_tab_menu_ends_the_remote_shell(cx: &mut TestAppContext) {
     type_text(cx, "hunter2");
     cx.simulate_keystrokes("enter");
     wait(cx, &root, "the quick connect shell", |r, _| {
-        term(r).is_some()
+        r.active_terminal().is_some()
     });
     let id = root.read_with(cx, |r, _| r.tabs[0].id);
     root.update_in(cx, |r, w, cx| {
-        r.open_tab_menu(id, gpui::point(px(100.), px(100.)), w, cx)
+        r.open_menu(Menu::Tab(id), gpui::point(px(100.), px(100.)), w, cx)
     });
     cx.run_until_parked();
     // Rows: pin, rename, duplicate, then "Send signal".
     cx.simulate_click(gpui::point(px(150.), px(195.)), gpui::Modifiers::none());
-    assert!(root.read_with(cx, |r, _| r.tab_signals));
+    assert!(root.read_with(cx, |r, _| matches!(r.menu, Some((Menu::Signals(_), _)))));
     // The first signal is hang up, which ends the login shell.
     cx.simulate_click(gpui::point(px(150.), px(117.)), gpui::Modifiers::none());
-    assert!(root.read_with(cx, |r, _| r.tab_menu.is_none()));
+    assert!(root.read_with(cx, |r, _| r.menu.is_none()));
     // The app looks for 5 s whether the connection dropped before closing the tab.
     for _ in 0..200 {
         cx.executor().advance_clock(Duration::from_millis(250));
@@ -2177,13 +2113,15 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
     let (root, cx) = open_root(cx);
     let content = |root: &Entity<Workspace>, cx: &mut VisualTestContext| {
         root.read_with(cx, |r, cx| {
-            term(r)
-                .and_then(TermTab::focused_shell)
+            r.active_terminal()
+                .and_then(Tab::focused_shell)
                 .map(|p| p.view.read(cx).content())
                 .unwrap_or_default()
         })
     };
-    wait(cx, &root, "the restored tab", |r, _| term(r).is_some());
+    wait(cx, &root, "the restored tab", |r, _| {
+        r.active_terminal().is_some()
+    });
     root.read_with(cx, |r, _| {
         assert!(r.tabs[0].pinned);
         assert_eq!(r.tabs[0].name.as_deref(), Some("build"));
@@ -2219,15 +2157,11 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
 
 #[gpui::test]
 fn stopping_a_desktop_asks_first_then_ends_it_on_the_server(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let creds = || Credentials::Password(Secret::new("hunter2").unwrap());
     let probe = runtime::rt()
         .block_on(async {
-            let dir = DIR.get().unwrap().path().join("probe_known_hosts");
+            let dir = wiz_core::config_dir().unwrap().join("probe_known_hosts");
             let verifier = HostKeyVerifier {
                 known_hosts: dir,
                 prompt: Arc::new(TrustAll),
@@ -2251,16 +2185,8 @@ fn stopping_a_desktop_asks_first_then_ends_it_on_the_server(cx: &mut TestAppCont
         r.cfg.hosts.push(test_host("tester"));
         r.connect(test_host("tester"), Some(creds()), Open::Desktop, w, cx);
     });
-    wait(cx, &root, "the desktop tab", |r, _| {
-        matches!(r.tabs.first().map(|t| &t.kind), Some(TabKind::Desktop(_)))
-    });
-    for _ in 0..200 {
-        cx.run_until_parked();
-        if running() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let shown = |r: &Workspace, cx: &App| matches!(r.tabs.first().and_then(Tab::single_view), Some(ViewKind::Desktop(v)) if v.read(cx).is_shown());
+    wait(cx, &root, "the desktop", shown);
     assert!(running(), "the desktop never started");
     root.update_in(cx, |r, w, cx| r.close_tab(0, w, cx));
     cx.run_until_parked();
@@ -2269,30 +2195,20 @@ fn stopping_a_desktop_asks_first_then_ends_it_on_the_server(cx: &mut TestAppCont
     root.update_in(cx, |r, w, cx| {
         r.connect(test_host("tester"), Some(creds()), Open::Desktop, w, cx);
     });
-    wait(cx, &root, "the desktop tab again", |r, _| {
-        matches!(r.tabs.first().map(|t| &t.kind), Some(TabKind::Desktop(_)))
-    });
-    let id = root.read_with(cx, |r, _| r.tabs[0].id);
-    root.update(cx, |r, cx| {
-        r.overlay = Some(Overlay::ConfirmStopDesktop(id));
-        cx.notify();
-    });
-    cx.simulate_keystrokes("escape");
-    assert!(root.read_with(cx, |r, _| r.overlay.is_none()));
+    wait(cx, &root, "the reopened desktop", shown);
+    let answer = |cx: &mut VisualTestContext, key: &str| {
+        root.update_in(cx, |r, w, cx| {
+            r.overlay = Some(Overlay::ConfirmStopDesktop(r.tabs[0].id));
+            w.focus(&r.focus, cx);
+            cx.notify();
+        });
+        cx.simulate_keystrokes(key);
+        assert!(root.read_with(cx, |r, _| r.overlay.is_none()));
+    };
+    answer(cx, "escape");
     assert!(running(), "Cancel stopped it");
-    root.update(cx, |r, cx| {
-        r.overlay = Some(Overlay::ConfirmStopDesktop(id));
-        cx.notify();
-    });
-    cx.simulate_keystrokes("enter");
-    for _ in 0..200 {
-        cx.run_until_parked();
-        if !running() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("the desktop kept running");
+    answer(cx, "enter");
+    wait(cx, &root, "the desktop to stop", |_, _| !running());
 }
 
 struct TrustAll;
@@ -2406,11 +2322,7 @@ fn an_rdp_host_behind_a_jump_host_connects_only_the_jump_host(cx: &mut TestAppCo
 
 #[gpui::test]
 fn an_rdp_host_opens_its_desktop_directly_and_through_a_jump_host(cx: &mut TestAppContext) {
-    let _g = setup();
-    if !docker() {
-        eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
-        return;
-    }
+    let Some(_g) = docker_setup() else { return };
     let jump = Host {
         port: 2225,
         ..test_host("tester")
@@ -2427,7 +2339,7 @@ fn an_rdp_host_opens_its_desktop_directly_and_through_a_jump_host(cx: &mut TestA
     let (root, cx) = open_root(cx);
     root.update_in(cx, |r, _, _| r.cfg.hosts = vec![jump, rdp, tunnelled]);
     let shown = |r: &Workspace, cx: &App, ix: usize| {
-        let Some(TabKind::Desktop(v)) = r.tabs.get(ix).map(|t| &t.kind) else {
+        let Some(ViewKind::Desktop(v)) = r.tabs.get(ix).and_then(Tab::single_view) else {
             return false;
         };
         let v = v.read(cx);

@@ -7,9 +7,10 @@ use gpui::{
 };
 use wiz_core::secrets;
 
+use super::{actions, field};
 use crate::theme::*;
 use crate::widgets::input::TextInput;
-use crate::widgets::{button, close_button, dialog, dialog_header, label, primary_button};
+use crate::widgets::{close_button, dialog, dialog_header};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum UnlockMode {
@@ -163,46 +164,23 @@ impl Render for UnlockDialog {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(UnlockEvent::Cancelled))),
             ))
             .child(div().text_xs().text_color(c(palette().muted)).child(hint))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(label(if self.mode == UnlockMode::Change {
-                        "New master password"
-                    } else {
-                        "Master password"
-                    }))
-                    .child(self.password.clone()),
-            )
-            .when(two, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(label("Repeat it"))
-                        .child(self.confirm.clone()),
-                )
-            })
-            .when_some(self.error.clone(), |d, e| {
-                d.child(div().text_xs().text_color(c(palette().red)).child(e))
-            })
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        button("unlock-cancel", "Cancel")
-                            .tab_index(1)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(UnlockEvent::Cancelled))),
-                    )
-                    .child(
-                        primary_button("unlock-ok", if self.busy { "Working..." } else { action })
-                            .tab_index(1)
-                            .on_click(cx.listener(|t, _, _, cx| t.submit(cx))),
-                    ),
-            )
+            .child(field(
+                if self.mode == UnlockMode::Change {
+                    "New master password"
+                } else {
+                    "Master password"
+                },
+                &self.password,
+            ))
+            .when(two, |d| d.child(field("Repeat it", &self.confirm)))
+            .children(self.error.clone().map(super::error))
+            .child(actions(
+                "unlock-cancel",
+                "unlock-ok",
+                if self.busy { "Working..." } else { action },
+                |cx| cx.emit(UnlockEvent::Cancelled),
+                Self::submit,
+                cx,
+            ))
     }
 }

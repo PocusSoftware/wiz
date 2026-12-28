@@ -42,13 +42,7 @@ impl Workspace {
     }
 
     fn finish_import(&mut self, mut picked: Vec<Candidate>, cx: &mut Context<Self>) {
-        picked.retain(|c| {
-            !self
-                .cfg
-                .hosts
-                .iter()
-                .any(|h| h.account() == c.host.account())
-        });
+        picked.retain(|c| self.cfg.host(&c.host.account()).is_none());
         cx.spawn(async move |this, cx| {
             let (picked, failed) = cx
                 .background_spawn(async move {

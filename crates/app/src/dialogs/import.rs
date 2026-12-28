@@ -287,9 +287,7 @@ impl Render for ImportDialog {
                 )
             })
             .children(list)
-            .when_some(self.error.clone(), |d, e| {
-                d.child(div().text_xs().text_color(c(palette().red)).child(e))
-            })
+            .children(self.error.clone().map(super::error))
             .child(
                 div()
                     .flex()

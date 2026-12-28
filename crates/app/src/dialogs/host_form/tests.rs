@@ -1,20 +1,15 @@
 //! Tests for the host form: what the fields turn into when left empty.
 
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::MutexGuard;
 
 use gpui::TestAppContext;
 
 use super::*;
 
 fn unlocked() -> (MutexGuard<'static, ()>, tempfile::TempDir) {
-    let guard = crate::testing::GLOBALS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let dir = tempfile::tempdir().unwrap();
-    // SAFETY: tests touching the environment hold GLOBALS, nothing else reads it meanwhile.
-    unsafe { std::env::set_var("WIZ_CONFIG_DIR", dir.path()) };
-    secrets::unlock("masterpass1").unwrap();
-    (guard, dir)
+    let config = crate::testing::temp_config();
+    crate::testing::open_secrets();
+    config
 }
 
 #[gpui::test]
@@ -39,23 +34,8 @@ fn only_the_host_is_required(cx: &mut TestAppContext) {
 fn os_logo_kept_only_for_the_same_address(cx: &mut TestAppContext) {
     let _g = unlocked();
     let old = Host {
-        name: "web".into(),
-        host: "example.com".into(),
-        port: 22,
-        user: "root".into(),
-        group: None,
-        pinned: false,
-        jump: None,
         os: Some("ubuntu".into()),
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Agent,
+        ..Host::new("web", "example.com", 22, "root", AuthMethod::Agent)
     };
     let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
     let kept = form.update(cx, HostForm::try_save).unwrap();
@@ -72,23 +52,15 @@ fn os_logo_kept_only_for_the_same_address(cx: &mut TestAppContext) {
 fn editing_an_rdp_host_keeps_it_one(cx: &mut TestAppContext) {
     let _g = unlocked();
     let old = Host {
-        name: "desk".into(),
-        host: "win.example".into(),
-        port: 3389,
-        user: "Jane Doe".into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
         protocol: Protocol::Rdp,
         domain: Some("CORP".into()),
-        auth: AuthMethod::Password,
+        ..Host::new(
+            "desk",
+            "win.example",
+            3389,
+            "Jane Doe",
+            AuthMethod::Password,
+        )
     };
     let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
     form.update(cx, |f, cx| {
@@ -149,23 +121,8 @@ fn a_new_rdp_host_drops_what_only_ssh_has(cx: &mut TestAppContext) {
 fn picked_logo_is_saved_and_unknown_ones_dropped(cx: &mut TestAppContext) {
     let _g = unlocked();
     let old = Host {
-        name: "web".into(),
-        host: "example.com".into(),
-        port: 22,
-        user: "root".into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
         logo: Some("not-a-logo".into()),
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Agent,
+        ..Host::new("web", "example.com", 22, "root", AuthMethod::Agent)
     };
     let form = cx.new(|cx| HostForm::new(Start::Edit(0, old), Vec::new(), Vec::new(), cx));
     assert_eq!(form.update(cx, HostForm::try_save).unwrap().logo, None);
@@ -228,23 +185,13 @@ fn picked_folder_is_saved(cx: &mut TestAppContext) {
 fn copy_starts_as_a_new_host_with_the_same_settings(cx: &mut TestAppContext) {
     let _g = unlocked();
     let src = Host {
-        name: "web".into(),
-        host: "example.com".into(),
-        port: 2222,
-        user: "deploy".into(),
         group: Some("Prod".into()),
         pinned: true,
-        jump: None,
         os: Some("ubuntu".into()),
         logo: Some("debian".into()),
         tags: vec!["eu".into()],
         startup: Some("tmux attach".into()),
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Agent,
+        ..Host::new("web", "example.com", 2222, "deploy", AuthMethod::Agent)
     };
     let form = cx.new(|cx| {
         HostForm::new(
