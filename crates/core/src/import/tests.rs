@@ -1,7 +1,7 @@
 use super::*;
 
 fn saved(user: &str, address: &str, port: u16) -> Host {
-    host("saved", address, port, user, AuthMethod::Agent)
+    Host::new("saved", address, port, user, AuthMethod::Agent)
 }
 
 fn new_hosts(c: &[Candidate]) -> Vec<&Host> {
@@ -222,9 +222,9 @@ fn unknown_files_are_not_detected() {
 #[test]
 fn add_drops_jumps_to_hosts_left_out() {
     let mut hosts = vec![saved("me", "old.lan", 22)];
-    let mut a = host("a", "a.lan", 22, "me", AuthMethod::Agent);
+    let mut a = Host::new("a", "a.lan", 22, "me", AuthMethod::Agent);
     a.jump = Some("me@gw.lan:22".into());
-    let mut b = host("b", "b.lan", 22, "me", AuthMethod::Agent);
+    let mut b = Host::new("b", "b.lan", 22, "me", AuthMethod::Agent);
     b.jump = Some("me@old.lan:22".into());
     add(&mut hosts, vec![a, b]);
     assert_eq!(hosts.len(), 3);

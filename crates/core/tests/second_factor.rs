@@ -11,7 +11,7 @@ use russh::keys::load_secret_key;
 use russh::server::{self, Auth, Response};
 use russh::{MethodKind, MethodSet};
 use wiz_core::Error;
-use wiz_core::config::{AuthMethod, Host, Protocol};
+use wiz_core::config::{AuthMethod, Host};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::Secret;
 use wiz_core::session::{AuthPrompt, Connection, Credentials, Options, Question};
@@ -148,25 +148,13 @@ async fn login(
     let answers = server.answers.clone();
     let port = serve(server).await;
     let dir = tempfile::tempdir().unwrap();
-    let host = Host {
-        name: "two-factor".into(),
-        host: "127.0.0.1".into(),
+    let host = Host::new(
+        "two-factor",
+        "127.0.0.1",
         port,
-        user: "tester".into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Password,
-    };
+        "tester",
+        AuthMethod::Password,
+    );
     let verifier = HostKeyVerifier {
         known_hosts: dir.path().join("host_keys"),
         prompt: Arc::new(TrustAll),

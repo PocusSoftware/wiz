@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixListener;
-use wiz_core::config::{AuthMethod, Host, Protocol};
+use wiz_core::config::{AuthMethod, Host};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::Secret;
 use wiz_core::session::{Connection, Credentials};
@@ -61,23 +61,8 @@ async fn x11_reaches_the_local_server_with_the_real_cookie_only_when_asked() {
 
     for forward_x11 in [false, true] {
         let host = Host {
-            name: "t".into(),
-            host: "127.0.0.1".into(),
-            port: 2222,
-            user: "tester".into(),
-            group: None,
-            pinned: false,
-            jump: None,
-            os: None,
-            logo: None,
-            tags: Vec::new(),
-            startup: None,
-            forward_agent: false,
             forward_x11,
-            forwards: Vec::new(),
-            protocol: Protocol::Ssh,
-            domain: None,
-            auth: AuthMethod::Password,
+            ..Host::new("t", "127.0.0.1", 2222, "tester", AuthMethod::Password)
         };
         let c = Connection::connect(
             &host,

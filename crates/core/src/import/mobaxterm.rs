@@ -59,7 +59,7 @@ fn session(name: &str, value: &str, default_user: &str) -> Option<Raw> {
         }),
     };
     Some(Raw {
-        host: host(name.trim(), field(1), port(field(2)), user, auth),
+        host: Host::new(name.trim(), field(1), port(field(2)), user, auth),
         jump,
         secret: None,
     })

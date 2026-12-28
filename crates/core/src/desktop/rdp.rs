@@ -573,23 +573,14 @@ mod tests {
     #[test]
     fn fast_asks_for_fewer_colors_and_no_eye_candy() {
         let host = Host {
-            name: "w".into(),
-            host: "win.example".into(),
-            port: 3389,
-            user: "u".into(),
-            group: None,
-            pinned: false,
-            jump: None,
-            os: None,
-            logo: None,
-            tags: Vec::new(),
-            startup: None,
-            forward_agent: false,
-            forward_x11: false,
-            forwards: Vec::new(),
             protocol: crate::config::Protocol::Rdp,
-            domain: None,
-            auth: crate::config::AuthMethod::Password,
+            ..Host::new(
+                "w",
+                "win.example",
+                3389,
+                "u",
+                crate::config::AuthMethod::Password,
+            )
         };
         let full = config(&host, String::new(), 800, 600, Quality::Full);
         assert!(full.bitmap.is_none());

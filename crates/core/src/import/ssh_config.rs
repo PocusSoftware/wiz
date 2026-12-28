@@ -102,9 +102,9 @@ pub(super) fn parse(text: &str, default_user: &str) -> Vec<Raw> {
             let jump = get("proxyjump")
                 .filter(|j| !j.eq_ignore_ascii_case("none") && !j.contains(','))
                 .map(String::from);
-            let mut host = host(
+            let mut host = Host::new(
                 alias,
-                &address,
+                address,
                 get("port").map_or(22, port),
                 get("user").unwrap_or(default_user),
                 auth,

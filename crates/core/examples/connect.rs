@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use wiz_core::config::{AuthMethod, Host, Protocol};
+use wiz_core::config::{AuthMethod, Host};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::{DataKey, Secret};
 use wiz_core::session::{Connection, Credentials, ShellEvent, ShellInput};
@@ -70,25 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown arg {a}").into()),
         }
     }
-    let host = Host {
-        name: "cli".into(),
-        host: hostname.into(),
-        port,
-        user: user.into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Password,
-    };
+    let host = Host::new("cli", hostname, port, user, AuthMethod::Password);
     let creds = match creds {
         Some(c) => c,
         None => Credentials::from_store(&host)?,

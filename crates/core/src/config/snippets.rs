@@ -39,13 +39,39 @@ impl Snippet {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Snippets {
     #[serde(default, rename = "snippet")]
     pub items: Vec<Snippet>,
 }
 
 impl Snippets {
+    pub fn load_current() -> Result<Self> {
+        Self::load(&Self::default_path()?, &DataKey::current()?)
+    }
+
+    pub fn save_current(&self) -> Result<()> {
+        self.save(&Self::default_path()?, &DataKey::current()?)
+    }
+
+    pub fn put(
+        &mut self,
+        index: Option<usize>,
+        name: &str,
+        command: &str,
+    ) -> std::result::Result<(), String> {
+        let snippet = Snippet {
+            name: name.trim().into(),
+            command: command.trim().into(),
+        };
+        snippet.validate()?;
+        match index.and_then(|i| self.items.get_mut(i)) {
+            Some(slot) => *slot = snippet,
+            None => self.items.push(snippet),
+        }
+        Ok(())
+    }
+
     pub fn default_path() -> Result<PathBuf> {
         Ok(crate::config_dir()?.join("snippets.enc"))
     }

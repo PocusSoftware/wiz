@@ -5,7 +5,7 @@ mod ssh_config;
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{AuthMethod, Host, Protocol, parse_target};
+use crate::config::{AuthMethod, Host, parse_target};
 use crate::secrets::{Kind, Secret};
 use crate::{Error, Result};
 
@@ -68,28 +68,6 @@ struct Raw {
     host: Host,
     jump: Option<String>,
     secret: Option<(Kind, Secret)>,
-}
-
-fn host(name: &str, address: &str, port: u16, user: &str, auth: AuthMethod) -> Host {
-    Host {
-        name: name.into(),
-        host: address.into(),
-        port,
-        user: user.into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth,
-    }
 }
 
 fn port(text: &str) -> u16 {

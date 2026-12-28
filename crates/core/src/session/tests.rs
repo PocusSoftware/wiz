@@ -44,7 +44,6 @@ mod agent_login {
     use russh::{AgentAuthError, Signer};
 
     use super::*;
-    use crate::config::Protocol;
     use crate::hostkey::TrustPrompt;
 
     struct TrustAll;
@@ -179,23 +178,8 @@ mod agent_login {
 
     fn agent_host(forward_agent: bool) -> Host {
         Host {
-            name: "t".into(),
-            host: "127.0.0.1".into(),
-            port: 2223,
-            user: "tester".into(),
-            group: None,
-            pinned: false,
-            jump: None,
-            os: None,
-            logo: None,
-            tags: Vec::new(),
-            startup: None,
             forward_agent,
-            forward_x11: false,
-            forwards: Vec::new(),
-            protocol: Protocol::Ssh,
-            domain: None,
-            auth: AuthMethod::Agent,
+            ..Host::new("t", "127.0.0.1", 2223, "tester", AuthMethod::Agent)
         }
     }
 

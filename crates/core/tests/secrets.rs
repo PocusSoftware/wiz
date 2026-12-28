@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use wiz_core::Error;
-use wiz_core::config::{AuthMethod, Config, Host, Protocol, parse_target};
+use wiz_core::config::{AuthMethod, Config, Host, parse_target};
 use wiz_core::hostkey::{HostKeyVerifier, TrustPrompt};
 use wiz_core::secrets::{self, DataKey, Kind, Secret, Store};
 use wiz_core::session::{Connection, Credentials};
@@ -34,25 +34,13 @@ fn verifier(dir: &std::path::Path) -> HostKeyVerifier {
 /// The password test server as a saved host, from a typed quick connect target.
 fn server() -> Host {
     let (user, host, port) = parse_target("ssh -p 2222 tester@127.0.0.1", "nobody").unwrap();
-    Host {
-        name: format!("{user}@{host}"),
+    Host::new(
+        format!("{user}@{host}"),
         host,
         port,
         user,
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Password,
-    }
+        AuthMethod::Password,
+    )
 }
 
 #[tokio::test]

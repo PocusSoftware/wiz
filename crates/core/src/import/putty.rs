@@ -29,7 +29,7 @@ impl Session {
             k => AuthMethod::Key { path: k.into() },
         };
         Some(Raw {
-            host: host(
+            host: Host::new(
                 &self.name,
                 address,
                 port(self.get("PortNumber")),

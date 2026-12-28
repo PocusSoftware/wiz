@@ -355,7 +355,7 @@ mod tests {
             eprintln!("skipped (set WIZ_DOCKER_TESTS=1)");
             return;
         }
-        use crate::config::{AuthMethod, Host, Protocol};
+        use crate::config::{AuthMethod, Host};
         use crate::hostkey::{HostKeyVerifier, TrustPrompt};
         use crate::secrets::Secret;
         use crate::session::Credentials;
@@ -375,25 +375,7 @@ mod tests {
         std::fs::write(up.join("dir with space/it's.txt"), "hello").unwrap();
         std::fs::write(up.join("big.bin"), vec![7u8; 300_000]).unwrap();
 
-        let host = Host {
-            name: "t".into(),
-            host: "127.0.0.1".into(),
-            port: 2222,
-            user: "tester".into(),
-            group: None,
-            pinned: false,
-            jump: None,
-            os: None,
-            logo: None,
-            tags: Vec::new(),
-            startup: None,
-            forward_agent: false,
-            forward_x11: false,
-            forwards: Vec::new(),
-            protocol: Protocol::Ssh,
-            domain: None,
-            auth: AuthMethod::Password,
-        };
+        let host = Host::new("t", "127.0.0.1", 2222, "tester", AuthMethod::Password);
         let verifier = HostKeyVerifier {
             known_hosts: tmp.join("host_keys"),
             prompt: Arc::new(TrustAll),

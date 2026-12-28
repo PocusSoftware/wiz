@@ -88,7 +88,7 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Raw>> {
                 sealed(Kind::KeyPassphrase, pw)?,
             ),
         };
-        let mut h = host(name, address, port(get(2)), user, auth);
+        let mut h = Host::new(name, address, port(get(2)), user, auth);
         h.group = Some(get(6).to_string()).filter(|g| !g.is_empty());
         found.push(Raw {
             host: h,

@@ -64,6 +64,10 @@ pub struct Logo {
 }
 
 impl Logo {
+    const fn new(slug: &'static str, title: &'static str, ids: &'static [&'static str]) -> Self {
+        Self { slug, title, ids }
+    }
+
     /// Whether a search (lowercase) finds this logo by name, slug or os-release ID.
     pub fn matches(&self, query: &str) -> bool {
         self.title.to_lowercase().contains(query)
@@ -73,432 +77,112 @@ impl Logo {
 }
 
 pub const LOGOS: &[Logo] = &[
-    Logo {
-        slug: "almalinux",
-        title: "AlmaLinux",
-        ids: &["almalinux"],
-    },
-    Logo {
-        slug: "alpinelinux",
-        title: "Alpine Linux",
-        ids: &["alpine"],
-    },
-    Logo {
-        slug: "aosc",
-        title: "AOSC OS",
-        ids: &["aosc"],
-    },
-    Logo {
-        slug: "archcraft",
-        title: "Archcraft",
-        ids: &["archcraft"],
-    },
-    Logo {
-        slug: "archlabs",
-        title: "ArchLabs",
-        ids: &["archlabs"],
-    },
-    Logo {
-        slug: "archlinux",
-        title: "Arch Linux",
-        ids: &["arch", "archarm"],
-    },
-    Logo {
-        slug: "arcolinux",
-        title: "ArcoLinux",
-        ids: &["arcolinux"],
-    },
-    Logo {
-        slug: "artixlinux",
-        title: "Artix Linux",
-        ids: &["artix"],
-    },
-    Logo {
-        slug: "asahilinux",
-        title: "Asahi Linux",
-        ids: &["fedora-asahi-remix"],
-    },
-    Logo {
-        slug: "biglinux",
-        title: "BigLinux",
-        ids: &["biglinux"],
-    },
-    Logo {
-        slug: "cachyos",
-        title: "CachyOS",
-        ids: &["cachyos"],
-    },
-    Logo {
-        slug: "centos",
-        title: "CentOS",
-        ids: &["centos"],
-    },
-    Logo {
-        slug: "crystal",
-        title: "Crystal Linux",
-        ids: &["crystal"],
-    },
-    Logo {
-        slug: "debian",
-        title: "Debian",
-        ids: &["debian"],
-    },
-    Logo {
-        slug: "deepin",
-        title: "deepin",
-        ids: &["deepin"],
-    },
-    Logo {
-        slug: "devuan",
-        title: "Devuan",
-        ids: &["devuan"],
-    },
-    Logo {
-        slug: "elementary",
-        title: "elementary OS",
-        ids: &["elementary"],
-    },
-    Logo {
-        slug: "endeavouros",
-        title: "EndeavourOS",
-        ids: &["endeavouros"],
-    },
-    Logo {
-        slug: "fedora",
-        title: "Fedora",
-        ids: &["fedora"],
-    },
-    Logo {
-        slug: "fedoracoreos",
-        title: "Fedora CoreOS",
-        ids: &["fedora-coreos"],
-    },
-    Logo {
-        slug: "freebsd",
-        title: "FreeBSD",
-        ids: &["freebsd"],
-    },
-    Logo {
-        slug: "garudalinux",
-        title: "Garuda Linux",
-        ids: &["garuda"],
-    },
-    Logo {
-        slug: "gentoo",
-        title: "Gentoo",
-        ids: &["gentoo"],
-    },
-    Logo {
-        slug: "gnome",
-        title: "GNOME OS",
-        ids: &["org.gnome.os"],
-    },
-    Logo {
-        slug: "googlecontaineroptimizedos",
-        title: "Container-Optimized OS",
-        ids: &["cos"],
-    },
-    Logo {
-        slug: "guix",
-        title: "GNU Guix System",
-        ids: &["guix"],
-    },
-    Logo {
-        slug: "homeassistant",
-        title: "Home Assistant OS",
-        ids: &["haos"],
-    },
-    Logo {
-        slug: "hyperbola",
-        title: "Hyperbola",
-        ids: &["hyperbola"],
-    },
-    Logo {
-        slug: "illumos",
-        title: "illumos",
-        ids: &["illumos", "omnios", "openindiana", "smartos", "sunos"],
-    },
-    Logo {
-        slug: "kalilinux",
-        title: "Kali Linux",
-        ids: &["kali"],
-    },
-    Logo {
-        slug: "kdeneon",
-        title: "KDE neon",
-        ids: &["neon"],
-    },
-    Logo {
-        slug: "kubuntu",
-        title: "Kubuntu",
-        ids: &["kubuntu"],
-    },
-    Logo {
-        slug: "lcos",
-        title: "LCOS",
-        ids: &["lcos"],
-    },
-    Logo {
-        slug: "linux",
-        title: "Linux",
-        ids: &["linux"],
-    },
-    Logo {
-        slug: "linuxmint",
-        title: "Linux Mint",
-        ids: &["linuxmint"],
-    },
-    Logo {
-        slug: "locos",
-        title: "LOC-OS",
-        ids: &["loc-os", "locos"],
-    },
-    Logo {
-        slug: "lubuntu",
-        title: "Lubuntu",
-        ids: &["lubuntu"],
-    },
-    Logo {
-        slug: "lxle",
-        title: "LXLE",
-        ids: &["lxle"],
-    },
-    Logo {
-        slug: "macos",
-        title: "macOS",
-        ids: &["darwin"],
-    },
-    Logo {
-        slug: "mageia",
-        title: "Mageia",
-        ids: &["mageia"],
-    },
-    Logo {
-        slug: "manjaro",
-        title: "Manjaro",
-        ids: &["manjaro", "manjaro-arm"],
-    },
-    Logo {
-        slug: "mxlinux",
-        title: "MX Linux",
-        ids: &["mx"],
-    },
-    Logo {
-        slug: "netbsd",
-        title: "NetBSD",
-        ids: &["netbsd"],
-    },
-    Logo {
-        slug: "nixos",
-        title: "NixOS",
-        ids: &["nixos"],
-    },
-    Logo {
-        slug: "nobaralinux",
-        title: "Nobara",
-        ids: &["nobara"],
-    },
-    Logo {
-        slug: "omarchy",
-        title: "Omarchy",
-        ids: &["omarchy"],
-    },
-    Logo {
-        slug: "openbsd",
-        title: "OpenBSD",
-        ids: &["openbsd"],
-    },
-    Logo {
-        slug: "openmandriva",
-        title: "OpenMandriva",
-        ids: &["openmandriva"],
-    },
-    Logo {
-        slug: "openmediavault",
-        title: "openmediavault",
-        ids: &["openmediavault"],
-    },
-    Logo {
-        slug: "opensuse",
-        title: "openSUSE",
-        ids: &[
+    Logo::new("almalinux", "AlmaLinux", &["almalinux"]),
+    Logo::new("alpinelinux", "Alpine Linux", &["alpine"]),
+    Logo::new("aosc", "AOSC OS", &["aosc"]),
+    Logo::new("archcraft", "Archcraft", &["archcraft"]),
+    Logo::new("archlabs", "ArchLabs", &["archlabs"]),
+    Logo::new("archlinux", "Arch Linux", &["arch", "archarm"]),
+    Logo::new("arcolinux", "ArcoLinux", &["arcolinux"]),
+    Logo::new("artixlinux", "Artix Linux", &["artix"]),
+    Logo::new("asahilinux", "Asahi Linux", &["fedora-asahi-remix"]),
+    Logo::new("biglinux", "BigLinux", &["biglinux"]),
+    Logo::new("cachyos", "CachyOS", &["cachyos"]),
+    Logo::new("centos", "CentOS", &["centos"]),
+    Logo::new("crystal", "Crystal Linux", &["crystal"]),
+    Logo::new("debian", "Debian", &["debian"]),
+    Logo::new("deepin", "deepin", &["deepin"]),
+    Logo::new("devuan", "Devuan", &["devuan"]),
+    Logo::new("elementary", "elementary OS", &["elementary"]),
+    Logo::new("endeavouros", "EndeavourOS", &["endeavouros"]),
+    Logo::new("fedora", "Fedora", &["fedora"]),
+    Logo::new("fedoracoreos", "Fedora CoreOS", &["fedora-coreos"]),
+    Logo::new("freebsd", "FreeBSD", &["freebsd"]),
+    Logo::new("garudalinux", "Garuda Linux", &["garuda"]),
+    Logo::new("gentoo", "Gentoo", &["gentoo"]),
+    Logo::new("gnome", "GNOME OS", &["org.gnome.os"]),
+    Logo::new(
+        "googlecontaineroptimizedos",
+        "Container-Optimized OS",
+        &["cos"],
+    ),
+    Logo::new("guix", "GNU Guix System", &["guix"]),
+    Logo::new("homeassistant", "Home Assistant OS", &["haos"]),
+    Logo::new("hyperbola", "Hyperbola", &["hyperbola"]),
+    Logo::new(
+        "illumos",
+        "illumos",
+        &["illumos", "omnios", "openindiana", "smartos", "sunos"],
+    ),
+    Logo::new("kalilinux", "Kali Linux", &["kali"]),
+    Logo::new("kdeneon", "KDE neon", &["neon"]),
+    Logo::new("kubuntu", "Kubuntu", &["kubuntu"]),
+    Logo::new("lcos", "LCOS", &["lcos"]),
+    Logo::new("linux", "Linux", &["linux"]),
+    Logo::new("linuxmint", "Linux Mint", &["linuxmint"]),
+    Logo::new("locos", "LOC-OS", &["loc-os", "locos"]),
+    Logo::new("lubuntu", "Lubuntu", &["lubuntu"]),
+    Logo::new("lxle", "LXLE", &["lxle"]),
+    Logo::new("macos", "macOS", &["darwin"]),
+    Logo::new("mageia", "Mageia", &["mageia"]),
+    Logo::new("manjaro", "Manjaro", &["manjaro", "manjaro-arm"]),
+    Logo::new("mxlinux", "MX Linux", &["mx"]),
+    Logo::new("netbsd", "NetBSD", &["netbsd"]),
+    Logo::new("nixos", "NixOS", &["nixos"]),
+    Logo::new("nobaralinux", "Nobara", &["nobara"]),
+    Logo::new("omarchy", "Omarchy", &["omarchy"]),
+    Logo::new("openbsd", "OpenBSD", &["openbsd"]),
+    Logo::new("openmandriva", "OpenMandriva", &["openmandriva"]),
+    Logo::new("openmediavault", "openmediavault", &["openmediavault"]),
+    Logo::new(
+        "opensuse",
+        "openSUSE",
+        &[
             "opensuse",
             "opensuse-leap",
             "opensuse-microos",
             "opensuse-slowroll",
             "opensuse-tumbleweed",
         ],
-    },
-    Logo {
-        slug: "openwrt",
-        title: "OpenWrt",
-        ids: &["openwrt"],
-    },
-    Logo {
-        slug: "opnsense",
-        title: "OPNsense",
-        ids: &["opnsense"],
-    },
-    Logo {
-        slug: "osmc",
-        title: "OSMC",
-        ids: &["osmc"],
-    },
-    Logo {
-        slug: "parabola",
-        title: "Parabola",
-        ids: &["parabola"],
-    },
-    Logo {
-        slug: "parrotsecurity",
-        title: "Parrot OS",
-        ids: &["parrot"],
-    },
-    Logo {
-        slug: "pfsense",
-        title: "pfSense",
-        ids: &["pfsense"],
-    },
-    Logo {
-        slug: "photon",
-        title: "Photon OS",
-        ids: &["photon"],
-    },
-    Logo {
-        slug: "popos",
-        title: "Pop!_OS",
-        ids: &["pop"],
-    },
-    Logo {
-        slug: "postmarketos",
-        title: "postmarketOS",
-        ids: &["postmarketos"],
-    },
-    Logo {
-        slug: "proxmox",
-        title: "Proxmox VE",
-        ids: &["proxmox"],
-    },
-    Logo {
-        slug: "puppy",
-        title: "Puppy Linux",
-        ids: &["puppy"],
-    },
-    Logo {
-        slug: "qubesos",
-        title: "Qubes OS",
-        ids: &["qubes"],
-    },
-    Logo {
-        slug: "rancher",
-        title: "RancherOS",
-        ids: &["rancheros"],
-    },
-    Logo {
-        slug: "raspberrypi",
-        title: "Raspberry Pi OS",
-        ids: &["raspbian"],
-    },
-    Logo {
-        slug: "redhat",
-        title: "Red Hat Enterprise Linux",
-        ids: &["rhel"],
-    },
-    Logo {
-        slug: "rockylinux",
-        title: "Rocky Linux",
-        ids: &["rocky"],
-    },
-    Logo {
-        slug: "sabayon",
-        title: "Sabayon",
-        ids: &["sabayon"],
-    },
-    Logo {
-        slug: "slackware",
-        title: "Slackware",
-        ids: &["slackware"],
-    },
-    Logo {
-        slug: "solus",
-        title: "Solus",
-        ids: &["solus"],
-    },
-    Logo {
-        slug: "steamdeck",
-        title: "SteamOS",
-        ids: &["steamos"],
-    },
-    Logo {
-        slug: "suse",
-        title: "SUSE Linux Enterprise",
-        ids: &["sled", "sles", "sles_sap", "suse"],
-    },
-    Logo {
-        slug: "synology",
-        title: "Synology DSM",
-        ids: &["synology"],
-    },
-    Logo {
-        slug: "tails",
-        title: "Tails",
-        ids: &["tails"],
-    },
-    Logo {
-        slug: "talos",
-        title: "Talos Linux",
-        ids: &["talos"],
-    },
-    Logo {
-        slug: "trisquel",
-        title: "Trisquel",
-        ids: &["trisquel"],
-    },
-    Logo {
-        slug: "truenas",
-        title: "TrueNAS",
-        ids: &["truenas"],
-    },
-    Logo {
-        slug: "tuxedocomputers",
-        title: "TUXEDO OS",
-        ids: &["tuxedo"],
-    },
-    Logo {
-        slug: "ubuntu",
-        title: "Ubuntu",
-        ids: &["ubuntu"],
-    },
-    Logo {
-        slug: "unraid",
-        title: "Unraid",
-        ids: &["unraid"],
-    },
-    Logo {
-        slug: "vanillaos",
-        title: "Vanilla OS",
-        ids: &["vanilla"],
-    },
-    Logo {
-        slug: "voidlinux",
-        title: "Void Linux",
-        ids: &["void"],
-    },
-    Logo {
-        slug: "xerolinux",
-        title: "XeroLinux",
-        ids: &["xerolinux"],
-    },
-    Logo {
-        slug: "xubuntu",
-        title: "Xubuntu",
-        ids: &["xubuntu"],
-    },
-    Logo {
-        slug: "zorin",
-        title: "Zorin OS",
-        ids: &["zorin"],
-    },
+    ),
+    Logo::new("openwrt", "OpenWrt", &["openwrt"]),
+    Logo::new("opnsense", "OPNsense", &["opnsense"]),
+    Logo::new("osmc", "OSMC", &["osmc"]),
+    Logo::new("parabola", "Parabola", &["parabola"]),
+    Logo::new("parrotsecurity", "Parrot OS", &["parrot"]),
+    Logo::new("pfsense", "pfSense", &["pfsense"]),
+    Logo::new("photon", "Photon OS", &["photon"]),
+    Logo::new("popos", "Pop!_OS", &["pop"]),
+    Logo::new("postmarketos", "postmarketOS", &["postmarketos"]),
+    Logo::new("proxmox", "Proxmox VE", &["proxmox"]),
+    Logo::new("puppy", "Puppy Linux", &["puppy"]),
+    Logo::new("qubesos", "Qubes OS", &["qubes"]),
+    Logo::new("rancher", "RancherOS", &["rancheros"]),
+    Logo::new("raspberrypi", "Raspberry Pi OS", &["raspbian"]),
+    Logo::new("redhat", "Red Hat Enterprise Linux", &["rhel"]),
+    Logo::new("rockylinux", "Rocky Linux", &["rocky"]),
+    Logo::new("sabayon", "Sabayon", &["sabayon"]),
+    Logo::new("slackware", "Slackware", &["slackware"]),
+    Logo::new("solus", "Solus", &["solus"]),
+    Logo::new("steamdeck", "SteamOS", &["steamos"]),
+    Logo::new(
+        "suse",
+        "SUSE Linux Enterprise",
+        &["sled", "sles", "sles_sap", "suse"],
+    ),
+    Logo::new("synology", "Synology DSM", &["synology"]),
+    Logo::new("tails", "Tails", &["tails"]),
+    Logo::new("talos", "Talos Linux", &["talos"]),
+    Logo::new("trisquel", "Trisquel", &["trisquel"]),
+    Logo::new("truenas", "TrueNAS", &["truenas"]),
+    Logo::new("tuxedocomputers", "TUXEDO OS", &["tuxedo"]),
+    Logo::new("ubuntu", "Ubuntu", &["ubuntu"]),
+    Logo::new("unraid", "Unraid", &["unraid"]),
+    Logo::new("vanillaos", "Vanilla OS", &["vanilla"]),
+    Logo::new("voidlinux", "Void Linux", &["void"]),
+    Logo::new("xerolinux", "XeroLinux", &["xerolinux"]),
+    Logo::new("xubuntu", "Xubuntu", &["xubuntu"]),
+    Logo::new("zorin", "Zorin OS", &["zorin"]),
 ];
 
 fn slug(id: &str) -> Option<&'static str> {

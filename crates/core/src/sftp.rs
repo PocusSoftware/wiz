@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use russh_sftp::client::SftpSession;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::{Error, Result, locked};
 
@@ -128,6 +128,25 @@ impl Progress {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
     }
+    async fn copy(
+        &self,
+        mut src: impl AsyncRead + Unpin,
+        out: &mut (impl AsyncWrite + Unpin),
+    ) -> Result<()> {
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            self.check()?;
+            self.wait_resume().await;
+            let n = src.read(&mut buf).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            out.write_all(&buf[..n]).await?;
+            self.done.fetch_add(n as u64, Ordering::Relaxed);
+            tokio::time::sleep(self.pace(n as u64)).await;
+        }
+    }
+
     fn wait_resume_blocking(&self) {
         while self.is_paused() && !self.cancel.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -180,7 +199,7 @@ pub struct Sftp {
 impl Sftp {
     pub(crate) async fn new<S>(stream: S) -> Result<Self>
     where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         Ok(Self {
             inner: SftpSession::new(stream).await.map_err(e)?,
@@ -343,23 +362,14 @@ impl Sftp {
 
     async fn download_file(&self, remote: &str, dest: &Path, progress: &Progress) -> Result<()> {
         progress.set_current(remote.rsplit('/').next().unwrap_or(remote));
-        let mut src = self.inner.open(remote).await.map_err(e)?;
+        let src = self.inner.open(remote).await.map_err(e)?;
         let mut out = tokio::fs::File::create(dest).await?;
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            if let Err(err) = progress.check() {
+        if let Err(err) = progress.copy(src, &mut out).await {
+            if matches!(err, Error::Cancelled) {
                 drop(out);
                 let _ = tokio::fs::remove_file(dest).await;
-                return Err(err);
             }
-            progress.wait_resume().await;
-            let n = src.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n]).await?;
-            progress.done.fetch_add(n as u64, Ordering::Relaxed);
-            tokio::time::sleep(progress.pace(n as u64)).await;
+            return Err(err);
         }
         out.flush().await?;
         Ok(())
@@ -381,7 +391,9 @@ impl Sftp {
                 .await?;
         }
         copy_files(files, progress, |(src, dest)| async move {
-            self.copy_file(&src, other, &dest, progress).await
+            progress.set_current(src.rsplit('/').next().unwrap_or(&src));
+            let input = self.inner.open(src).await.map_err(e)?;
+            other.write_file(input, &dest, progress).await
         })
         .await
     }
@@ -415,36 +427,6 @@ impl Sftp {
         })
     }
 
-    async fn copy_file(
-        &self,
-        src: &str,
-        other: &Sftp,
-        dest: &str,
-        progress: &Progress,
-    ) -> Result<()> {
-        progress.set_current(src.rsplit('/').next().unwrap_or(src));
-        let mut input = self.inner.open(src).await.map_err(e)?;
-        let mut out = other.inner.create(dest).await.map_err(e)?;
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            if let Err(err) = progress.check() {
-                drop(out);
-                let _ = other.inner.remove_file(dest).await;
-                return Err(err);
-            }
-            progress.wait_resume().await;
-            let n = input.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n]).await?;
-            progress.done.fetch_add(n as u64, Ordering::Relaxed);
-            tokio::time::sleep(progress.pace(n as u64)).await;
-        }
-        out.shutdown().await?;
-        Ok(())
-    }
-
     /// Upload each `(local, dest)` (file or directory) to the exact remote path `dest`.
     pub async fn upload(&self, items: &[(PathBuf, String)], progress: &Progress) -> Result<()> {
         let mut files = Vec::new();
@@ -454,7 +436,9 @@ impl Sftp {
             self.upload_walk(local, dest, progress, &mut files).await?;
         }
         copy_files(files, progress, |(local, dest)| async move {
-            self.upload_file(&local, &dest, progress).await
+            progress.set_current(&local.file_name().unwrap_or_default().to_string_lossy());
+            let input = tokio::fs::File::open(local).await?;
+            self.write_file(input, &dest, progress).await
         })
         .await
     }
@@ -489,25 +473,19 @@ impl Sftp {
         })
     }
 
-    async fn upload_file(&self, local: &Path, dest: &str, progress: &Progress) -> Result<()> {
-        progress.set_current(&local.file_name().unwrap_or_default().to_string_lossy());
-        let mut src = tokio::fs::File::open(local).await?;
+    async fn write_file(
+        &self,
+        src: impl AsyncRead + Unpin,
+        dest: &str,
+        progress: &Progress,
+    ) -> Result<()> {
         let mut out = self.inner.create(dest).await.map_err(e)?;
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            if let Err(err) = progress.check() {
+        if let Err(err) = progress.copy(src, &mut out).await {
+            if matches!(err, Error::Cancelled) {
                 drop(out);
                 let _ = self.inner.remove_file(dest).await;
-                return Err(err);
             }
-            progress.wait_resume().await;
-            let n = src.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n]).await?;
-            progress.done.fetch_add(n as u64, Ordering::Relaxed);
-            tokio::time::sleep(progress.pace(n as u64)).await;
+            return Err(err);
         }
         out.shutdown().await?;
         Ok(())

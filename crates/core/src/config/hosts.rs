@@ -101,6 +101,34 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl Host {
+    pub fn new(
+        name: impl Into<String>,
+        address: impl Into<String>,
+        port: u16,
+        user: impl Into<String>,
+        auth: AuthMethod,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            host: address.into(),
+            port,
+            user: user.into(),
+            group: None,
+            pinned: false,
+            jump: None,
+            os: None,
+            logo: None,
+            tags: Vec::new(),
+            startup: None,
+            forward_agent: false,
+            forward_x11: false,
+            forwards: Vec::new(),
+            protocol: Protocol::Ssh,
+            domain: None,
+            auth,
+        }
+    }
+
     /// Keychain account string, unique per user@host:port.
     pub fn account(&self) -> String {
         format!("{}@{}:{}", self.user, self.host, self.port)
@@ -240,6 +268,14 @@ pub struct Config {
 pub const MAX_JUMPS: usize = 5;
 
 impl Config {
+    pub fn host_index(&self, account: &str) -> Option<usize> {
+        self.hosts.iter().position(|h| h.account() == account)
+    }
+
+    pub fn host(&self, account: &str) -> Option<&Host> {
+        self.host_index(account).map(|ix| &self.hosts[ix])
+    }
+
     /// Point the hosts that go through `old` (an account) at `new`, after its user, host or
     /// port changed.
     pub fn retarget_jumps(&mut self, old: &str, new: &str) {
@@ -254,21 +290,21 @@ impl Config {
     /// jump host is gone, the chain loops back, or it is longer than `MAX_JUMPS`.
     pub fn jump_chain(&self, host: &Host) -> std::result::Result<Vec<Host>, String> {
         let mut chain: Vec<Host> = Vec::new();
-        let mut next = host.jump.clone();
+        let mut next = host.jump.as_deref();
         while let Some(account) = next {
-            let Some(hop) = self.hosts.iter().find(|h| h.account() == account) else {
+            let Some(hop) = self.host(account) else {
                 return Err("The jump host is no longer saved.".into());
             };
             if hop.protocol != Protocol::Ssh {
                 return Err("The jump host must be an SSH host.".into());
             }
-            if hop.account() == host.account() || chain.iter().any(|h| h.account() == account) {
+            if account == host.account() || chain.iter().any(|h| h.account() == account) {
                 return Err("The jump hosts go round in a circle.".into());
             }
             if chain.len() == MAX_JUMPS {
                 return Err(format!("At most {MAX_JUMPS} jump hosts in a row."));
             }
-            next = hop.jump.clone();
+            next = hop.jump.as_deref();
             chain.push(hop.clone());
         }
         chain.reverse();
@@ -284,7 +320,7 @@ impl Config {
     pub fn load(path: &Path, key: &DataKey) -> Result<Self> {
         super::sealed::load(path, "hosts", key, |cfg: &mut Self, old: Self| {
             for h in old.hosts {
-                if !cfg.hosts.iter().any(|c| c.account() == h.account()) {
+                if cfg.host(&h.account()).is_none() {
                     cfg.hosts.push(h);
                 }
             }

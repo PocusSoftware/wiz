@@ -35,25 +35,7 @@ fn keys() -> PathBuf {
 }
 
 fn host(port: u16, auth: AuthMethod) -> Host {
-    Host {
-        name: "t".into(),
-        host: "127.0.0.1".into(),
-        port,
-        user: "tester".into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth,
-    }
+    Host::new("t", "127.0.0.1", port, "tester", auth)
 }
 
 /// One key for the whole file, so verifiers made apart read each other's host keys.

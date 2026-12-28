@@ -103,43 +103,14 @@ fn roundtrip() {
     let cfg = Config {
         hosts: vec![
             Host {
-                name: "a".into(),
-                host: "h".into(),
-                port: 2222,
-                user: "u".into(),
                 group: Some("prod".into()),
                 pinned: true,
-                jump: None,
-                os: None,
-                logo: None,
-                tags: Vec::new(),
                 startup: Some("cd /srv && ls".into()),
                 forward_agent: true,
-                forward_x11: false,
                 forwards: wiz_core::config::Forward::parse_list("L8080:db:5432, D1080").unwrap(),
-                protocol: Protocol::Ssh,
-                domain: None,
-                auth: AuthMethod::Password,
+                ..Host::new("a", "h", 2222, "u", AuthMethod::Password)
             },
-            Host {
-                name: "b".into(),
-                host: "h2".into(),
-                port: 22,
-                user: "u".into(),
-                group: None,
-                pinned: false,
-                jump: None,
-                os: None,
-                logo: None,
-                tags: Vec::new(),
-                startup: None,
-                forward_agent: false,
-                forward_x11: false,
-                forwards: Vec::new(),
-                protocol: Protocol::Ssh,
-                domain: None,
-                auth: AuthMethod::Key { path: "/k".into() },
-            },
+            Host::new("b", "h2", 22, "u", AuthMethod::Key { path: "/k".into() }),
         ],
     };
     let s = toml::to_string_pretty(&cfg).unwrap();
@@ -169,6 +140,10 @@ fn old_files_without_group_or_pin_still_load() {
     let old =
         "[[host]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n\n[host.auth]\ntype = \"password\"\n";
     let cfg: Config = toml::from_str(old).unwrap();
+    assert_eq!(
+        cfg.hosts[0],
+        Host::new("a", "h", 22, "u", AuthMethod::Password)
+    );
     assert_eq!(cfg.hosts[0].group, None);
     assert!(!cfg.hosts[0].pinned);
     assert_eq!(cfg.hosts[0].port, 22);
@@ -186,23 +161,9 @@ fn old_files_without_group_or_pin_still_load() {
 
 fn rdp_host(user: &str, domain: Option<&str>) -> Host {
     Host {
-        name: "desk".into(),
-        host: "win.example".into(),
-        port: 3389,
-        user: user.into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
         protocol: Protocol::Rdp,
         domain: domain.map(Into::into),
-        auth: AuthMethod::Password,
+        ..Host::new("desk", "win.example", 3389, user, AuthMethod::Password)
     }
 }
 
@@ -281,23 +242,8 @@ fn an_rdp_host_goes_through_ssh_jump_hosts_but_is_never_one() {
 #[test]
 fn jump_chains() {
     let h = |name: &str, jump: Option<&str>| Host {
-        name: name.into(),
-        host: name.into(),
-        port: 22,
-        user: "u".into(),
-        group: None,
-        pinned: false,
         jump: jump.map(|j| format!("u@{j}:22")),
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Agent,
+        ..Host::new(name, name, 22, "u", AuthMethod::Agent)
     };
     let mut cfg = Config {
         hosts: vec![
@@ -334,25 +280,8 @@ fn jump_chains() {
 
 #[test]
 fn validate() {
-    let h = |host: &str, user: &str, port: u16| Host {
-        name: "n".into(),
-        host: host.into(),
-        port,
-        user: user.into(),
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: Vec::new(),
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: Vec::new(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        auth: AuthMethod::Password,
-    };
+    let h =
+        |host: &str, user: &str, port: u16| Host::new("n", host, port, user, AuthMethod::Password);
     for ok in [
         "example.com",
         "my-server.example.com.",
@@ -428,12 +357,13 @@ fn snippets_roundtrip_and_validate() {
     assert!(Snippets::load(&path, &key).unwrap().items.is_empty());
     assert!(path.exists());
 
-    let s = Snippets {
-        items: vec![Snippet {
-            name: "Disk".into(),
-            command: "df -h\ndu -sh *".into(),
-        }],
-    };
+    let mut s = Snippets::default();
+    s.put(None, " Old ", " ls ").unwrap();
+    assert_eq!(s.items[0].command, "ls");
+    assert!(s.put(Some(0), " ", "ls").is_err());
+    assert_eq!(s.items[0].name, "Old");
+    s.put(Some(0), "Disk", "df -h\ndu -sh *").unwrap();
+    assert_eq!(s.items.len(), 1);
     s.save(&path, &key).unwrap();
     assert_eq!(Snippets::load(&path, &key).unwrap().items, s.items);
     let text = std::fs::read(&path).unwrap();
@@ -460,24 +390,14 @@ fn plaintext_hosts_are_encrypted_once_and_removed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hosts.enc");
     let legacy = dir.path().join("hosts.toml");
-    let host = |name: &str| Host {
-        name: name.into(),
-        host: format!("{name}.example"),
-        port: 22,
-        user: "root".into(),
-        protocol: Protocol::Ssh,
-        domain: None,
-        group: None,
-        pinned: false,
-        jump: None,
-        os: None,
-        logo: None,
-        tags: vec![],
-        startup: None,
-        forward_agent: false,
-        forward_x11: false,
-        forwards: vec![],
-        auth: AuthMethod::Password,
+    let host = |name: &str| {
+        Host::new(
+            name,
+            format!("{name}.example"),
+            22,
+            "root",
+            AuthMethod::Password,
+        )
     };
     let write_legacy = |hosts: Vec<Host>| {
         std::fs::write(&legacy, toml::to_string(&Config { hosts }).unwrap()).unwrap();
