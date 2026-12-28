@@ -4,23 +4,19 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "wiz"
-path = "src/main.rs"
-
 [lints]
 workspace = true
 
 [dependencies]
-alacritty_terminal = { version = "0.26.0", default-features = false }
-gpui = { package = "gpui-fast", version = "=0.1.24" }
+alacritty_terminal.workspace = true
+gpui.workspace = true
 image = { version = "0.25.10", default-features = false }
 # font-kit is the macOS text system; without it no text is drawn.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", features = ["font-kit"] }
-jiff = "1.1.0"
+gpui_platform = { workspace = true, features = ["font-kit"] }
+jiff = "1.1.1"
 wiz-core = { path = "../core" }
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "sync", "macros", "time", "io-util", "net"] }
-zeroize = "1.9.2"
+tokio.workspace = true
+zeroize.workspace = true
 
 [build-dependencies]
 embed-resource = "3.0.12"
@@ -32,12 +28,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 
 # GPUI's Linux backends are off by default.
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", features = ["wayland", "x11"] }
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6.2"
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.24", features = ["test-support"] }
-tempfile = "3.27.0"
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

@@ -103,17 +103,19 @@ impl server::Handler for TwoFactor {
 
 /// Serve one connection on a free local port.
 async fn serve(handler: TwoFactor) -> u16 {
-    let config = Arc::new(server::Config {
-        keys: vec![load_secret_key(keys().join("ed25519"), None).unwrap()],
-        auth_rejection_time: Duration::ZERO,
-        auth_rejection_time_initial: Some(Duration::ZERO),
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config
+        .keys
+        .push(load_secret_key(keys().join("ed25519"), None).unwrap());
+    config.auth_rejection_time = Duration::ZERO;
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
-        let session = server::run_stream(config, socket, handler).await.unwrap();
+        let session = server::run_stream(Arc::new(config), socket, handler)
+            .await
+            .unwrap();
         let _ = session.await;
     });
     port

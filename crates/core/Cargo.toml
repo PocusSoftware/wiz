@@ -9,10 +9,10 @@ workspace = true
 
 [dependencies]
 aes-gcm = "0.11.1"
-alacritty_terminal = { version = "0.26.0", default-features = false }
+alacritty_terminal.workspace = true
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 base64 = "0.23.1"
-flate2 = "1.1.11"
+flate2 = "1.2.0"
 getrandom = "0.4.4"
 hmac = "0.13.0"
 ironrdp-cliprdr = "0.10.0"
@@ -26,16 +26,16 @@ ironrdp-session = "0.15.0"
 ironrdp-tls = { version = "0.3.2", features = ["rustls-ring"] }
 ironrdp-tokio = "0.14.0"
 polling = "3.12.0"
-russh = { version = "0.66.2", default-features = false, features = ["ring", "flate2", "rsa", "kex-mlkem", "kex-dh", "kex-ecdh", "cipher-aes-gcm", "cipher-aes-ctr", "cipher-aes-cbc", "key-ecdsa", "key-encryption", "hash-sha1"] }
+russh = { version = "0.67.1", default-features = false, features = ["ring", "flate2", "rsa", "kex-mlkem", "kex-dh", "kex-ecdh", "cipher-aes-gcm", "cipher-aes-ctr", "cipher-aes-cbc", "key-ecdsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 slh-dsa = { version = "0.2.0", default-features = false }
-thiserror = "2.0.21"
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "process"] }
+thiserror = "2.0.27"
+tokio = { workspace = true, features = ["fs", "process"] }
 toml = "1.2.3"
-zeroize = "1.9.2"
+zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.192"
@@ -44,5 +44,5 @@ libc = "0.2.192"
 security-framework = "3.7.0"
 
 [dev-dependencies]
-tempfile = "3.27.0"
-tokio = { version = "1.55.0", features = ["signal"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["signal"] }

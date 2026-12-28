@@ -236,13 +236,10 @@ impl Connection {
         options: Options,
     ) -> Result<Self> {
         let keepalive = options.keepalive;
-        let config = Arc::new(client::Config {
-            inactivity_timeout: None,
-            keepalive_interval: (!keepalive.is_zero()).then_some(keepalive),
-            keepalive_max: 3,
-            nodelay: true,
-            ..Default::default()
-        });
+        let mut config = client::Config::default();
+        config.keepalive_interval = (!keepalive.is_zero()).then_some(keepalive);
+        config.nodelay = true;
+        let config = Arc::new(config);
         let (announced, announced_rx) = oneshot::channel();
         let remote = forward::Remote::default();
         let (alive, ended) = watch::channel(());

@@ -7,6 +7,14 @@ edition = "2024"
 version = "0.50.5"
 license = "LGPL-3.0-only"
 
+[workspace.dependencies]
+alacritty_terminal = { version = "0.26.0", default-features = false }
+gpui = { package = "gpui-fast", version = "=0.1.25" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.25" }
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["rt-multi-thread", "sync", "macros", "time", "io-util", "net"] }
+zeroize = "1.9.2"
+
 # The rules behind these are in AGENTS.md. Warnings count as failures.
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = { level = "deny" }
@@ -45,6 +53,9 @@ panic = "abort"
 # Dev: keep line tables for backtraces but skip full debuginfo (less to write and link).
 [profile.dev]
 debug = "line-tables-only"
+
+[profile.test.package.argon2]
+opt-level = 3
 
 [profile.dev.package."*"]
 debug = false
