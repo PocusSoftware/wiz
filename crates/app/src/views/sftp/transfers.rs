@@ -156,40 +156,43 @@ impl SftpView {
             cx.notify();
             return;
         }
-        let check = names.clone();
+        if dest_dir.is_empty() {
+            self.pane_mut(to).error = Some("Open a destination folder first.".into());
+            cx.notify();
+            return;
+        }
+        let job = Job {
+            to,
+            src_dir: origin.dir,
+            dst_dir: dest_dir,
+            names,
+            from_src: origin.source,
+            to_src: dest,
+        };
         cx.spawn(async move |this, cx| {
-            // Which names already exist at the destination?
-            let existing: Vec<String> = match dest {
-                Source::Local => check
-                    .iter()
-                    .filter(|n| PathBuf::from(&dest_dir).join(n).exists())
-                    .cloned()
-                    .collect(),
-                Source::Remote(r) => {
-                    let d = dest_dir.clone();
-                    let c = check.clone();
-                    runtime::spawn(async move {
-                        let mut v = vec![];
-                        for n in c {
-                            if r.sftp.exists(&sftp::join(&d, &n)).await.unwrap_or(false) {
-                                v.push(n);
-                            }
-                        }
-                        v
-                    })
-                    .await
+            let result: wiz_core::Result<_> = runtime::spawn(async move {
+                let mut existing = Vec::new();
+                for name in &job.names {
+                    let path = job.to_src.join(&job.dst_dir, name);
+                    let exists = match &job.to_src {
+                        Source::Local => tokio::fs::try_exists(path).await?,
+                        Source::Remote(r) => r.sftp.exists(&path).await?,
+                    };
+                    if exists {
+                        existing.push(name.clone());
+                    }
                 }
-            };
-            this.update(cx, |t, cx| {
-                if existing.is_empty() {
-                    t.run_transfer(origin, to, names, cx);
-                } else {
-                    t.prompt = Some(Prompt::Conflict {
-                        origin,
-                        to,
-                        names,
-                        existing,
-                    });
+                Ok((job, existing))
+            })
+            .await;
+            this.update(cx, |t, cx| match result {
+                Ok((job, existing)) if existing.is_empty() => t.run_transfer(job, cx),
+                Ok((job, existing)) => {
+                    t.prompts.push_back(Prompt::Conflict { job, existing });
+                    cx.notify();
+                }
+                Err(e) => {
+                    t.pane_mut(to).error = Some(e.to_string().into());
                     cx.notify();
                 }
             })
@@ -198,33 +201,29 @@ impl SftpView {
         .detach();
     }
 
-    pub(super) fn run_transfer(
-        &mut self,
-        origin: Origin,
-        to: Side,
-        names: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if names.is_empty() {
+    pub(super) fn run_transfer(&mut self, job: Job, cx: &mut Context<Self>) {
+        if job.names.is_empty() {
             return;
         }
-        let Origin {
-            source: from_src,
-            dir: src_dir,
-        } = origin;
-        let dst_dir = self.pane(to).path.clone();
-        let to_src = self.pane(to).source.clone();
+        let Job {
+            src_dir,
+            dst_dir,
+            names,
+            from_src,
+            to_src,
+            ..
+        } = &job;
         // A copied command would need the jump hosts and their keys too: none then.
-        let through_jump = [&from_src, &to_src]
+        let through_jump = [from_src, to_src]
             .iter()
             .any(|s| matches!(s, Source::Remote(r) if r.host.jump.is_some()));
         let rsync_cmd = if through_jump {
             None
         } else {
             rsync::command(
-                &from_src.endpoint(&src_dir),
-                &names,
-                &to_src.endpoint(&dst_dir),
+                &from_src.endpoint(src_dir),
+                names,
+                &to_src.endpoint(dst_dir),
             )
         };
         let id = self.next_id;
@@ -236,14 +235,6 @@ impl SftpView {
         };
         self.transfers.push(Transfer {
             id,
-            job: Some(Job {
-                to,
-                src_dir,
-                dst_dir,
-                names,
-                from_src: from_src.clone(),
-                to_src: to_src.clone(),
-            }),
             label,
             route: format!("{} to {}", from_src.label(), to_src.label()),
             progress: Progress::new(),
@@ -253,12 +244,13 @@ impl SftpView {
             speed: 0.0,
             rsync: rsync_cmd,
             rsync_agent: matches!(
-                (&from_src, &to_src),
+                (from_src, to_src),
                 (Source::Remote(_), Source::Remote(_))
             ),
-            rsync_prompts: [&from_src, &to_src].iter().any(|s| {
+            rsync_prompts: [from_src, to_src].iter().any(|s| {
                 matches!(s, Source::Remote(r) if matches!(r.host.auth, wiz_core::config::AuthMethod::Password))
             }),
+            job: Some(job),
             via_rsync: Arc::new(AtomicBool::new(false)),
         });
         self.tick_while_busy(cx);
@@ -314,6 +306,7 @@ impl SftpView {
         #[cfg(unix)]
         let via = tr.via_rsync.clone();
         cx.spawn(async move |this, cx| {
+            let destination = (to_src.clone(), dst_dir.clone());
             let r = runtime::spawn(async move {
                 // Count the whole selection first so the percentage and the "use rsync"
                 // hint are right from the start.
@@ -394,7 +387,13 @@ impl SftpView {
                         Err(e) => TState::Failed(e.to_string()),
                     };
                 }
-                t.refresh(to, cx);
+                let pane = t.pane(to);
+                if !pane.loading
+                    && pane.path == destination.1
+                    && pane.source.same_fs(&destination.0)
+                {
+                    t.refresh(to, cx);
+                }
                 t.pump(cx);
             })
             .ok();

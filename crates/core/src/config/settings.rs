@@ -146,6 +146,7 @@ pub struct Settings {
     pub show_whats_new: Option<bool>,
     /// Reconnect a terminal on its own after the connection drops (network loss, reboot).
     pub auto_reconnect: Option<bool>,
+    pub restore_sessions: Option<bool>,
     /// Close a terminal tab or pane when its shell exits (`exit`, Ctrl+D).
     pub close_on_exit: Option<bool>,
     /// Refuse to quit while sessions are open.
@@ -234,6 +235,7 @@ getters! {
     show_whats_new: bool = true;
     block_quit: bool = true;
     auto_reconnect: bool = true;
+    restore_sessions: bool = false;
     close_on_exit: bool = true;
     connect_timeout_secs: u32 = 15;
     max_splits: u32 = 4;

@@ -53,6 +53,7 @@ icons!(
     "sliders",
     "pin",
     "chevron-right",
+    "ellipsis",
     "columns",
     "pause",
     "external-link",

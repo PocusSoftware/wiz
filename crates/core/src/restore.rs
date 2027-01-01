@@ -34,6 +34,16 @@ pub struct Tab {
     #[serde(default)]
     pub group: Option<usize>,
     pub panes: Vec<Pane>,
+    #[serde(default)]
+    pub layout: Option<Layout>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Layout {
+    pub columns: Vec<Vec<usize>>,
+    pub widths: Vec<f32>,
+    pub heights: Vec<Vec<f32>>,
+    pub focused: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

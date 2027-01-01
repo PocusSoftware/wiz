@@ -52,6 +52,9 @@ pub struct TextInput {
     dragging: bool,
     view_width: Rc<Cell<Pixels>>,
     scroll: Pixels,
+    /// While focused, the bottom inset (an on-screen keyboard) the field was last revealed
+    /// for. Revealing again only on a change leaves the user free to scroll away.
+    revealed_for: Option<Pixels>,
 }
 
 const CARET_ROOM: Pixels = px(2.);
@@ -88,6 +91,7 @@ impl TextInput {
             dragging: false,
             view_width: Rc::new(Cell::new(px(0.))),
             scroll: px(0.),
+            revealed_for: None,
         }
     }
 
@@ -367,6 +371,7 @@ impl TextInput {
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let was_focused = self.focus.is_focused(window);
         window.focus(&self.focus, cx);
+        window.request_virtual_keyboard();
         if self.hidden_view(was_focused) {
             // The text was masked, so there is nothing to aim at: just reveal and edit.
             self.move_to(self.text.len(), false);
@@ -494,9 +499,21 @@ impl Render for TextInput {
         .absolute()
         .size_full();
         let width = self.view_width.clone();
-        let viewport = canvas(move |b, _, _| width.set(b.size.width), |_, _, _, _| {})
-            .absolute()
-            .size_full();
+        let inset = window.insets().effective().bottom;
+        let reveal = focused && self.revealed_for != Some(inset);
+        self.revealed_for = focused.then_some(inset);
+        let viewport = canvas(
+            move |b, window, _| {
+                width.set(b.size.width);
+                // A scrolling dialog around the field shows it (see `reveal_focused`).
+                if reveal {
+                    window.request_autoscroll(b);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
 
         div()
             .track_focus(&self.focus)
@@ -527,6 +544,7 @@ impl Render for TextInput {
                 c(palette().border)
             })
             .text_color(c(palette().text))
+            .child(super::soft_keys::soft_keyboard(&self.focus))
             .child(
                 div()
                     .flex_1()

@@ -73,20 +73,25 @@ impl HostForm {
                 cx.notify();
             }))
         };
+        // Without local programs there is no agent or X server to forward to. A host synced
+        // from a desktop keeps the option shown while it is on, so it can be turned off.
+        let local = crate::platform::LOCAL_SHELL;
         div()
             .flex()
             .flex_col()
             .gap_2()
             .child(field("Startup command", &self.startup))
             .child(field("Port forwarding", &self.forwards))
-            .child(
-                checkbox("forward-agent", self.forward_agent, "Forward SSH agent").on_click(
-                    cx.listener(|t, _, _, cx| {
-                        t.forward_agent = !t.forward_agent;
-                        cx.notify();
-                    }),
-                ),
-            )
+            .when(local || self.forward_agent, |d| {
+                d.child(
+                    checkbox("forward-agent", self.forward_agent, "Forward SSH agent").on_click(
+                        cx.listener(|t, _, _, cx| {
+                            t.forward_agent = !t.forward_agent;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .when(self.forward_agent, |d| {
                 d.child(
                     div()
@@ -95,14 +100,16 @@ impl HostForm {
                         .child("Programs on the server can use your keys while connected."),
                 )
             })
-            .child(
-                checkbox("forward-x11", self.forward_x11, "Forward X11").on_click(cx.listener(
-                    |t, _, _, cx| {
-                        t.forward_x11 = !t.forward_x11;
-                        cx.notify();
-                    },
-                )),
-            )
+            .when(local || self.forward_x11, |d| {
+                d.child(
+                    checkbox("forward-x11", self.forward_x11, "Forward X11").on_click(cx.listener(
+                        |t, _, _, cx| {
+                            t.forward_x11 = !t.forward_x11;
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
             .when(self.forward_x11, |d| {
                 d.child(div().text_xs().text_color(c(palette().muted)).child(
                     "Graphical programs on the server open here. Needs an X server on \
@@ -116,7 +123,9 @@ impl HostForm {
                     .gap_1()
                     .child(mode_tab("auth-pw", "Password", Mode::Password))
                     .child(mode_tab("auth-key", "SSH key", Mode::Key))
-                    .child(mode_tab("auth-agent", "SSH agent", Mode::Agent)),
+                    .when(local || mode == Mode::Agent, |d| {
+                        d.child(mode_tab("auth-agent", "SSH agent", Mode::Agent))
+                    }),
             )
             .when(mode == Mode::Password, |d| {
                 d.child(field(

@@ -14,6 +14,11 @@ const PIN_W: f32 = 40.;
 const TAB_MAX_W: f32 = home::LIST_W - HOME_W;
 
 impl Workspace {
+    pub(super) fn host_color(&self, pane: &PaneView) -> Option<u32> {
+        let color = self.cfg.host(pane.account()?)?.tab_color?;
+        crate::widgets::TAB_COLORS.get(color).copied()
+    }
+
     pub(super) fn tab_index(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
@@ -82,7 +87,8 @@ impl Workspace {
             return;
         }
         // Dropping the view drops the shell input sender, which closes the channel.
-        self.tabs.remove(ix);
+        let closed = self.tabs.remove(ix);
+        self.remember_tab(&closed, cx);
         self.prune_groups();
         let next = if ix < self.active || self.active >= self.tabs.len() {
             self.active.saturating_sub(1)
@@ -152,16 +158,18 @@ impl Workspace {
             window.focus(&self.focus, cx);
             cx.notify();
         } else {
-            cx.quit();
+            self.finish_quit(cx);
         }
     }
 
     /// Close every tab, which ends its sessions, then quit.
     pub(super) fn close_all_and_quit(&mut self, cx: &mut Context<Self>) {
         self.quit_notice = None;
-        self.tabs.clear();
-        self.active = 0;
-        cx.quit();
+        if !crate::prefs::get().restore_sessions() {
+            self.tabs.clear();
+            self.active = 0;
+        }
+        self.finish_quit(cx);
     }
 
     pub(super) fn dismiss_quit_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,7 +242,8 @@ impl Workspace {
         // as the host list beside the hat (so the first one lines up with its edge) until
         // they don't fit, then they narrow down to 110 px and the strip scrolls.
         const RESERVED: f32 = HOME_W + 4. * 24. + 3. + 8. + 3. * 40. + 32.;
-        let new_tab_w = if crate::prefs::get().show_new_tab_button() {
+        let new_tab_w = if crate::prefs::get().show_new_tab_button() && crate::platform::LOCAL_SHELL
+        {
             NEW_TAB_W
         } else {
             0.
@@ -267,7 +276,7 @@ impl Workspace {
     /// The tab strip doubles as the title bar: empty space drags the window.
     pub(super) fn tab_bar(&self, window_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let prefs = crate::prefs::get();
-        let show_new_tab = prefs.show_new_tab_button();
+        let show_new_tab = prefs.show_new_tab_button() && crate::platform::LOCAL_SHELL;
         let (tab_w, squeezed) = self.tab_width(window_w);
         let left = prefs.window_controls() == WindowControls::Left;
         let (hidden_left, hidden_right) = self.tabs_out_of_view(window_w);
@@ -418,7 +427,7 @@ impl Workspace {
                     .items_center()
                     // Touching buttons share their edge pixel, and a click there hit both.
                     .gap(px(1.))
-                    .children(self.titlebar_buttons(cx)),
+                    .children(self.titlebar_buttons(crate::widgets::compact(window_w), cx)),
             )
             .children(trail)
     }
@@ -437,15 +446,18 @@ impl Workspace {
         let panes = tab.panes.len();
         let id = tab.id;
         let strip_x = if left { CONTROLS_W } else { 0. } + HOME_W;
-        let x = self
+        // Under the tab, which sits lower than the bar's height on a phone, below the notch.
+        let (x, y) = self
             .tab_scroll
             .bounds_for_item(self.strip_item(ix))
-            .map_or(px(strip_x + ix as f32 * tab_w), |b| b.left());
-        let menu_at = point(x + self.tab_scroll.offset().x, px(TITLEBAR_H));
+            .map_or((px(strip_x + ix as f32 * tab_w), px(TITLEBAR_H)), |b| {
+                (b.left(), b.bottom())
+            });
+        let menu_at = point(x + self.tab_scroll.offset().x, y);
         let group_color = tab
             .group
             .and_then(|g| self.group(g))
-            .map(|g| tab_groups::COLORS[g.color]);
+            .map(|g| crate::widgets::TAB_COLORS[g.color]);
         div()
             .id(("tab", ix))
             .group(format!("tab-{ix}"))
@@ -501,7 +513,14 @@ impl Workspace {
             .hover(|s| s.text_color(c(palette().text)))
             // Selecting moves focus to the tab's content; no flash of the focus look.
             .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-            .on_click(cx.listener(move |t, _, w, cx| t.select_tab(ix, w, cx)))
+            // A touch screen has no right click: tapping the selected tab opens its menu.
+            .on_click(cx.listener(move |t, _, w, cx| {
+                if crate::platform::TOUCH && active {
+                    t.open_menu(Menu::Tab(id), menu_at, w, cx);
+                } else {
+                    t.select_tab(ix, w, cx);
+                }
+            }))
             .on_drag(
                 DraggedTab {
                     id,
@@ -527,11 +546,16 @@ impl Workspace {
             .child(icon(
                 tab.icon(),
                 13.,
-                if active {
-                    accent_text()
-                } else {
-                    palette().muted
-                },
+                tab.panes
+                    .get(tab.focused)
+                    .and_then(|p| self.host_color(p))
+                    .unwrap_or_else(|| {
+                        if active {
+                            accent_text()
+                        } else {
+                            palette().muted
+                        }
+                    }),
             ))
             .when(!compact, |d| {
                 d.map(|d| match self.rename_field(id) {
@@ -574,10 +598,11 @@ impl Workspace {
 
     /// The buttons at the right of the tab bar, in groups split by a thin line: the
     /// terminal in front, the whole window, then the app.
-    fn titlebar_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// A compact window has no room for splits, so it leaves out their button.
+    fn titlebar_buttons(&self, compact: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let prefs = crate::prefs::get();
         let mut session: Vec<AnyElement> = self.latency_label().into_iter().collect();
-        if prefs.show_split_button() && self.active_terminal().is_some() {
+        if prefs.show_split_button() && !compact && self.active_terminal().is_some() {
             session.push(
                 icon_button(
                     "split-btn",
@@ -658,7 +683,8 @@ impl Workspace {
             .map(IntoElement::into_any_element)
             .into_iter()
             .collect();
-        app.push(
+        // Without key presses there are no shortcuts to list.
+        app.extend((!crate::platform::TOUCH).then(|| {
             welcome::track_spot(
                 icon_button(
                     "help-btn",
@@ -674,8 +700,8 @@ impl Workspace {
                 |s, b| s.keys = Some(b),
             )
             .on_click(cx.listener(|t, _, w, cx| t.toggle_help(w, cx)))
-            .into_any_element(),
-        );
+            .into_any_element()
+        }));
         app.push(
             icon_button(
                 "settings-btn",

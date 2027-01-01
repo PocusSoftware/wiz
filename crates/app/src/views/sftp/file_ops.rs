@@ -9,6 +9,14 @@ pub(super) enum FsOp {
 }
 
 impl SftpView {
+    pub(super) fn dismiss_file_prompt(&mut self, side: Side) {
+        if matches!(self.prompts.front(),
+            Some(Prompt::Delete(s, _) | Prompt::Rename(s, _) | Prompt::NewFolder(s)) if *s == side
+        ) {
+            self.prompts.pop_front();
+        }
+    }
+
     fn open_prompt(
         &mut self,
         prompt: Prompt,
@@ -18,7 +26,10 @@ impl SftpView {
         cx: &mut Context<Self>,
     ) {
         self.prompt_input.update(cx, |i, _| i.set_value(initial));
-        self.prompt = Some(prompt);
+        if !matches!(self.prompts.front(), Some(Prompt::Conflict { .. })) {
+            self.prompts.pop_front();
+        }
+        self.prompts.push_front(prompt);
         if focus_input {
             window.focus(&self.prompt_input.focus_handle(cx), cx);
         }
@@ -26,7 +37,7 @@ impl SftpView {
     }
 
     fn close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt = None;
+        self.prompts.pop_front();
         window.focus(&self.pane(self.active).focus, cx);
         cx.notify();
     }
@@ -59,7 +70,7 @@ impl SftpView {
 
     fn confirm_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.prompt_input.read(cx).value().trim().to_string();
-        match self.prompt.take() {
+        match self.prompts.pop_front() {
             Some(Prompt::NewFolder(side)) if !value.is_empty() => {
                 self.fs_op(side, FsOp::Mkdir(value), cx)
             }
@@ -74,6 +85,18 @@ impl SftpView {
             _ => {}
         }
         window.focus(&self.pane(self.active).focus, cx);
+        cx.notify();
+    }
+
+    fn resolve_conflict(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Prompt::Conflict { mut job, existing }) = self.prompts.pop_front() else {
+            return;
+        };
+        if !overwrite {
+            job.names.retain(|name| !existing.contains(name));
+        }
+        window.focus(&self.pane(self.active).focus, cx);
+        self.run_transfer(job, cx);
         cx.notify();
     }
 
@@ -139,7 +162,7 @@ impl SftpView {
     // ---------- transfers ----------
 
     pub(super) fn prompt_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let prompt = self.prompt.as_ref()?;
+        let prompt = self.prompts.front()?;
         let cancel =
             button("p-cancel", "Cancel").on_click(cx.listener(|t, _, w, cx| t.close_prompt(w, cx)));
         let bar = div()
@@ -210,43 +233,28 @@ impl SftpView {
                 )
                 .child(cancel)
                 .into_any_element(),
-            Prompt::Conflict {
-                origin,
-                to,
-                names,
-                existing,
-            } => {
-                let (to, names, existing) = (*to, names.clone(), existing.clone());
-                let (n2, e2, o2) = (names.clone(), existing.clone(), origin.clone());
-                let origin = origin.clone();
-                let preview: Vec<String> = existing.iter().take(3).cloned().collect();
-                bar.child(div().child(format!(
-                    "{} already exist{} in {}: {}{}",
+            Prompt::Conflict { job, existing } => bar
+                .child(div().min_w_0().truncate().child(format!(
+                    "{} already exist{} in {} ({}): {}{}",
                     existing.len(),
                     if existing.len() == 1 { "s" } else { "" },
-                    self.pane(to).source.label(),
-                    preview.join(", "),
+                    crate::privacy::redact(&job.dst_dir),
+                    job.to_src.label(),
+                    existing[..existing.len().min(3)].join(", "),
                     if existing.len() > 3 { ", ..." } else { "" }
                 )))
                 .child(div().flex_1())
-                .child(primary_button("p-over", "Overwrite").on_click(cx.listener(
-                    move |t, _, w, cx| {
-                        let n = names.clone();
-                        t.close_prompt(w, cx);
-                        t.run_transfer(origin.clone(), to, n, cx);
-                    },
-                )))
-                .child(button("p-skip", "Skip existing").on_click(cx.listener(
-                    move |t, _, w, cx| {
-                        let n: Vec<String> =
-                            n2.iter().filter(|x| !e2.contains(x)).cloned().collect();
-                        t.close_prompt(w, cx);
-                        t.run_transfer(o2.clone(), to, n, cx);
-                    },
-                )))
+                .child(
+                    primary_button("p-over", "Overwrite")
+                        .debug_selector(|| "p-over".into())
+                        .on_click(cx.listener(|t, _, w, cx| t.resolve_conflict(true, w, cx))),
+                )
+                .child(
+                    button("p-skip", "Skip existing")
+                        .on_click(cx.listener(|t, _, w, cx| t.resolve_conflict(false, w, cx))),
+                )
                 .child(cancel)
-                .into_any_element()
-            }
+                .into_any_element(),
         })
     }
 }

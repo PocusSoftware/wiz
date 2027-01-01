@@ -59,11 +59,25 @@ fn keys_and_clicks_reach_the_right_pane(cx: &mut TestAppContext) {
     assert!(on_button(cx));
     cx.simulate_keystrokes("right delete");
     assert!(on_button(cx));
-    assert!(view.read_with(cx, |v, _| v.prompt.is_none()));
+    assert!(view.read_with(cx, |v, _| v.prompts.is_empty()));
     // A click on a button in the other pane makes that pane the one keys go to.
     cx.update(|w, cx| w.focus(&right, cx));
     cx.simulate_click(point(px(20.), px(11.)), Modifiers::default());
     assert!(cx.update(|w, _| left.is_focused(w)));
+}
+
+#[gpui::test]
+fn a_narrow_window_shows_one_pane_and_switches_to_the_other(cx: &mut TestAppContext) {
+    let (view, cx) =
+        cx.add_window_view(|_, cx| SftpView::new(Source::Local, Source::Local, vec![], cx));
+    cx.simulate_resize(size(px(390.), px(700.)));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.compact && v.active == Side::Right));
+    let swap = cx
+        .debug_bounds("sftp-swap")
+        .expect("no button to switch panes");
+    cx.simulate_click(swap.center(), Modifiers::default());
+    assert!(view.read_with(cx, |v, _| v.active == Side::Left));
 }
 
 #[gpui::test]
@@ -304,7 +318,7 @@ fn delete_asks_with_the_button_focused(cx: &mut TestAppContext) {
     assert!(cx.update(|w, _| confirm.is_focused(w)));
     cx.simulate_keystrokes("tab");
     press(cx, "enter");
-    assert!(view.read_with(cx, |v, _| v.prompt.is_none()));
+    assert!(view.read_with(cx, |v, _| v.prompts.is_empty()));
     assert!(dir.path().join("keep").exists());
 
     ask(cx, "gone");
@@ -318,6 +332,37 @@ fn delete_asks_with_the_button_focused(cx: &mut TestAppContext) {
     }
     assert!(!dir.path().join("gone").exists());
     assert!(cx.update(|w, _| pane.is_focused(w)));
+}
+
+#[gpui::test]
+fn changing_folders_dismisses_a_pending_delete(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let src = folder_with(&["same"]);
+    let dst = folder_with(&["same"]);
+    let (view, cx) =
+        cx.add_window_view(|_, cx| SftpView::new(Source::Local, Source::Local, vec![], cx));
+    view.update(cx, |v, cx| {
+        v.go(
+            Side::Right,
+            src.path().to_string_lossy().into_owned(),
+            Nav::New,
+            cx,
+        )
+    });
+    settle(cx, &view);
+    view.update_in(cx, |v, w, cx| {
+        v.right.selected.insert("same".into());
+        v.ask_delete(Side::Right, w, cx);
+        assert!(matches!(v.prompts.front(), Some(Prompt::Delete(..))));
+        v.go(
+            Side::Right,
+            dst.path().to_string_lossy().into_owned(),
+            Nav::New,
+            cx,
+        );
+    });
+    settle(cx, &view);
+    assert!(view.read_with(cx, |v, _| v.prompts.is_empty()));
 }
 
 #[gpui::test]
@@ -435,6 +480,66 @@ fn dropped_paths_are_grouped_by_folder() {
             ("/b".to_string(), n(&["y"]))
         ]
     );
+}
+
+#[gpui::test]
+fn queued_overwrites_use_the_folder_checked_before_navigation(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let src = folder_with(&["one"]);
+    let second = folder_with(&["two"]);
+    let dst = folder_with(&["one", "two"]);
+    let other = folder_with(&["one", "two"]);
+    std::fs::write(src.path().join("one"), "new").unwrap();
+    std::fs::write(second.path().join("two"), "new").unwrap();
+    let (view, cx) =
+        cx.add_window_view(|_, cx| SftpView::new(Source::Local, Source::Local, vec![], cx));
+    cx.simulate_resize(size(px(1000.), px(600.)));
+    view.update(cx, |v, cx| {
+        v.right.path = dst.path().to_string_lossy().into_owned();
+        v.drop_paths(
+            Side::Right,
+            &[src.path().join("one"), second.path().join("two")],
+            cx,
+        );
+    });
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| v.prompts.len() == 2) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    view.update(cx, |v, cx| {
+        v.go(
+            Side::Right,
+            other.path().to_string_lossy().into_owned(),
+            Nav::New,
+            cx,
+        );
+    });
+    settle(cx, &view);
+    for _ in 0..2 {
+        let overwrite = cx.debug_bounds("p-over").unwrap();
+        cx.simulate_click(overwrite.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| {
+            v.transfers
+                .iter()
+                .filter(|t| matches!(t.state, TState::Done))
+                .count()
+                == 2
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for name in ["one", "two"] {
+        assert_eq!(std::fs::read(other.path().join(name)).unwrap(), b"x");
+        assert_eq!(std::fs::read(dst.path().join(name)).unwrap(), b"new");
+    }
 }
 
 #[gpui::test]

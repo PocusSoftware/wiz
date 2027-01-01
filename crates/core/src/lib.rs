@@ -43,7 +43,7 @@ pub fn config_dir() -> Result<std::path::PathBuf> {
         .ok_or_else(|| Error::Config("no config dir".into()))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn platform_config_dir() -> Option<std::path::PathBuf> {
     Some(std::env::home_dir()?.join("Library/Application Support"))
 }
@@ -55,7 +55,7 @@ fn platform_config_dir() -> Option<std::path::PathBuf> {
         .filter(|p| p.is_absolute())
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 fn platform_config_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)

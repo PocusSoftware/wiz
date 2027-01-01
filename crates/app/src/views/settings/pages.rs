@@ -99,59 +99,63 @@ impl SettingsView {
                 "Pure black behind the window and terminals of the dark \
                  theme, so OLED screens switch those pixels off.",
             ))
-            .child(if crate::platform::blur_available() {
-                toggle!(
-                    cx,
-                    s.blur,
-                    "a-blur",
-                    "Blurred background",
-                    "A see-through window with the desktop blurred behind it.",
+            .when(crate::platform::DESKTOP, |d| {
+                d.child(if crate::platform::blur_available() {
+                    toggle!(
+                        cx,
+                        s.blur,
+                        "a-blur",
+                        "Blurred background",
+                        "A see-through window with the desktop blurred behind it.",
+                    )
+                } else {
+                    Self::row(
+                        "Blurred background",
+                        "Needs Transparency effects in Windows Settings, Personalization, Colors. \
+                         Turn it on and reopen Settings.",
+                        div(),
+                    )
+                })
+                .child(
+                    Self::row(
+                        "Blur strength",
+                        "How much of the desktop shows through. It snaps to the mark, the default.",
+                        self.blur.clone(),
+                    )
+                    .when(!s.blur(), |d| d.opacity(0.45)),
                 )
-            } else {
-                Self::row(
-                    "Blurred background",
-                    "Needs Transparency effects in Windows Settings, Personalization, Colors. \
-                     Turn it on and reopen Settings.",
-                    div(),
+                .child(
+                    Self::row(
+                        "Blur tint",
+                        "A color mixed into the see-through window.",
+                        self.tint.clone(),
+                    )
+                    .when(!s.blur(), |d| d.opacity(0.45)),
+                )
+                .child(
+                    Self::row(
+                        "Tint strength",
+                        "How strong the tint is. It snaps to the mark, the default.",
+                        self.tint_amount.clone(),
+                    )
+                    .when(!s.blur() || s.blur_tint().is_empty(), |d| d.opacity(0.45)),
                 )
             })
-            .child(
-                Self::row(
-                    "Blur strength",
-                    "How much of the desktop shows through. It snaps to the mark, the default.",
-                    self.blur.clone(),
-                )
-                .when(!s.blur(), |d| d.opacity(0.45)),
-            )
-            .child(
-                Self::row(
-                    "Blur tint",
-                    "A color mixed into the see-through window.",
-                    self.tint.clone(),
-                )
-                .when(!s.blur(), |d| d.opacity(0.45)),
-            )
-            .child(
-                Self::row(
-                    "Tint strength",
-                    "How strong the tint is. It snaps to the mark, the default.",
-                    self.tint_amount.clone(),
-                )
-                .when(!s.blur() || s.blur_tint().is_empty(), |d| d.opacity(0.45)),
-            )
-            .child(Self::row(
-                "Window buttons",
-                "Which end of the tab bar has minimize, maximize and close.",
-                Self::options(
-                    s.window_controls(),
-                    &[
-                        ("Left", "Left", WindowControls::Left),
-                        ("Right", "Right", WindowControls::Right),
-                    ],
-                    |s, v| s.window_controls = Some(v),
-                    cx,
-                ),
-            ))
+            .when(crate::platform::DESKTOP, |d| {
+                d.child(Self::row(
+                    "Window buttons",
+                    "Which end of the tab bar has minimize, maximize and close.",
+                    Self::options(
+                        s.window_controls(),
+                        &[
+                            ("Left", "Left", WindowControls::Left),
+                            ("Right", "Right", WindowControls::Right),
+                        ],
+                        |s, v| s.window_controls = Some(v),
+                        cx,
+                    ),
+                ))
+            })
             .child(toggle!(
                 cx,
                 s.show_os_logos,
@@ -341,16 +345,18 @@ impl SettingsView {
                 "For SFTP and rsync transfers. Changes apply to running transfers too.",
                 Self::transfer_limit(s.transfer_limit_kbps(), cx),
             ))
-            .child(self.editor_field(cx))
-            .child(self.editor_picks(&s.editor_app(), cx))
-            .child(toggle!(
-                cx,
-                s.auto_upload_edits,
-                "f-autoup",
-                "Upload edited files on save",
-                "Files opened from a server are uploaded again each time they \
-                     are saved.",
-            ))
+            .when(crate::platform::LOCAL_SHELL, |d| {
+                d.child(self.editor_field(cx))
+                    .child(self.editor_picks(&s.editor_app(), cx))
+                    .child(toggle!(
+                        cx,
+                        s.auto_upload_edits,
+                        "f-autoup",
+                        "Upload edited files on save",
+                        "Files opened from a server are uploaded again each time they \
+                         are saved.",
+                    ))
+            })
             .child(Self::stepper(
                 "f-par",
                 "Parallel transfers",
@@ -450,11 +456,6 @@ impl SettingsView {
                 |s, v| s.keepalive_secs = Some(v),
                 cx,
             ));
-        let hint = format!(
-            "Quit ({} or the window close button) is refused while a \
-                     terminal, files or Docker tab on a server is open.",
-            crate::platform::QUIT_KEYS
-        );
         let page = page
             .child(toggle!(
                 cx,
@@ -464,14 +465,16 @@ impl SettingsView {
                 "Confirm before a terminal, files or Docker tab (or a split \
                  pane) on a server is closed."
             ))
-            .child(toggle!(
-                cx,
-                s.check_updates,
-                "n-updates",
-                "Check for updates",
-                "Looks for a new Wiz release on GitHub at start and every 6 hours, and \
-                 offers it in the tab bar."
-            ))
+            .when(crate::platform::UPDATES, |d| {
+                d.child(toggle!(
+                    cx,
+                    s.check_updates,
+                    "n-updates",
+                    "Check for updates",
+                    "Looks for a new Wiz release on GitHub at start and every 6 hours, and \
+                     offers it in the tab bar."
+                ))
+            })
             .child(toggle!(
                 cx,
                 s.show_whats_new,
@@ -494,13 +497,26 @@ impl SettingsView {
                 "Close terminal when the shell exits",
                 "Typing exit or pressing Ctrl+D closes the tab, or the pane of a split."
             ))
-            .child(toggle!(
-                cx,
-                s.block_quit,
-                "n-quit",
-                "Block quitting with open sessions",
-                &hint
-            ));
+            .when(crate::platform::DESKTOP, |d| {
+                let hint = format!(
+                    "Quit ({} or the window close button) is refused while a \
+                     terminal, files or Docker tab on a server is open.",
+                    crate::platform::QUIT_KEYS
+                );
+                d.child(toggle!(
+                    cx,
+                    s.restore_sessions,
+                    "n-restore",
+                    "Restore terminals on launch",
+                    "Save terminal layouts and history encrypted on quit. Reopen local shells and reconnect saved hosts on launch."
+                )).child(toggle!(
+                    cx,
+                    s.block_quit,
+                    "n-quit",
+                    "Block quitting with open sessions",
+                    &hint
+                ))
+            });
         page.children(self.folder_menu.map(|on| {
             Self::row(
                 "Open in Wiz in the folder menu",

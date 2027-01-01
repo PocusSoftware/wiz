@@ -12,6 +12,19 @@ fn opens_on_appearance_and_keeps_the_picked_page(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.category, Category::Privacy));
 }
 
+#[gpui::test]
+fn a_compact_window_goes_from_the_list_to_a_page_and_back(cx: &mut TestAppContext) {
+    let view = cx.new(SettingsView::new);
+    view.update(cx, |v, cx| {
+        assert!(!v.picked);
+        v.show(Category::Privacy, cx);
+        assert!(v.picked);
+        v.back(cx);
+        assert!(!v.picked);
+        assert_eq!(v.category, Category::Privacy);
+    });
+}
+
 #[test]
 fn every_page_has_its_own_name() {
     let mut names: Vec<_> = Category::ALL.iter().map(|c| c.name()).collect();

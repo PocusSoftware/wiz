@@ -4,6 +4,11 @@
 # Launchpad and Spotlight only see the installed app.
 set -e
 cd "$(dirname "$0")/.."
+VERSION=$(scripts/version.sh)
+INFO=/Applications/Wiz.app/Contents/Info.plist
+if [ "$1" != "--no-install" ] && [ "$1" != "--allow-downgrade" ] && [ -f "$INFO" ]; then
+  scripts/version.sh --check-install "$(plutil -extract CFBundleShortVersionString raw "$INFO")"
+fi
 cargo build --release -p wiz
 APP=dist/Wiz.app
 rm -rf "$APP"
@@ -12,7 +17,6 @@ cp target/release/wiz "$APP/Contents/MacOS/wiz"
 cp crates/app/assets/brand/Wiz.icns "$APP/Contents/Resources/Wiz.icns"
 # The fonts are compiled into the binary; the OFL wants its text shipped with every copy.
 cp crates/app/assets/fonts/*-OFL.txt COPYING COPYING.LESSER "$APP/Contents/Resources/"
-VERSION=$(scripts/version.sh)
 # Build number: commits on the current branch, so every bundle gets a higher one.
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 cat > "$APP/Contents/Info.plist" <<PLIST

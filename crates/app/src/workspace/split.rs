@@ -103,7 +103,7 @@ pub(super) fn without(cols: Vec<Vec<usize>>, gone: usize) -> Vec<Vec<usize>> {
         .collect()
 }
 
-fn holds(cols: &[Vec<usize>], n: usize) -> bool {
+pub(super) fn holds(cols: &[Vec<usize>], n: usize) -> bool {
     let mut all = cols.concat();
     all.sort_unstable();
     all.into_iter().eq(0..n)
@@ -593,11 +593,13 @@ impl Workspace {
                         },
                         |d, _, _, cx| cx.new(|_| d.clone()),
                     )
-                    .child(div().w(px(6.)).h(px(6.)).flex_none().bg(c(if focused {
-                        accent()
-                    } else {
-                        palette().active
-                    })))
+                    .child(div().w(px(6.)).h(px(6.)).flex_none().bg(
+                        c(
+                            self.host_color(p).unwrap_or_else(|| {
+                                if focused { accent() } else { palette().active }
+                            }),
+                        ),
+                    ))
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .child(
                         icon_button(("pane-close", i), "x", "Close pane", palette().muted)

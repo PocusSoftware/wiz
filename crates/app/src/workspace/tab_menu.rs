@@ -210,7 +210,12 @@ impl Workspace {
         }
         // Under the tab bar, its right edge at the button, so it never covers the bar.
         let x = at.map_or(window.viewport_size().width - px(4.), |p| p.x);
-        self.open_menu(Menu::Split, point(x, px(MENU_TOP)), window, cx);
+        self.open_menu(
+            Menu::Split,
+            point(x, px(MENU_TOP) + window.insets().effective().top),
+            window,
+            cx,
+        );
     }
 
     /// `items` in a menu `width` wide with its `corner` at `at`, drawn over everything. A
@@ -404,14 +409,16 @@ impl Workspace {
                 })),
             );
         }
-        items.push(
-            menu_row("tm-window", "app-window", "Open in new window", "").on_click(cx.listener(
-                move |t, _, w, cx| {
-                    t.menu = None;
-                    t.pop_out(id, w, cx);
-                },
-            )),
-        );
+        if crate::platform::DESKTOP {
+            items.push(
+                menu_row("tm-window", "app-window", "Open in new window", "").on_click(
+                    cx.listener(move |t, _, w, cx| {
+                        t.menu = None;
+                        t.pop_out(id, w, cx);
+                    }),
+                ),
+            );
+        }
         if let Some(main) = self.other_windows(cx).into_iter().next() {
             items.push(
                 menu_row("tm-back", "arrow-left-right", "Move to other window", "").on_click(
@@ -570,11 +577,10 @@ impl Workspace {
             t.close_menu(w, cx);
             t.split_local_shell(w, cx);
         }));
-        let mut items = vec![
-            same.into_any_element(),
-            terminal.into_any_element(),
-            local.into_any_element(),
-        ];
+        let mut items = vec![same.into_any_element()];
+        if crate::platform::LOCAL_SHELL {
+            items.extend([terminal.into_any_element(), local.into_any_element()]);
+        }
         // An RDP desktop can't be a pane.
         let ssh_hosts = || {
             self.cfg

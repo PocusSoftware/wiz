@@ -8,6 +8,7 @@ impl Workspace {
     pub(super) fn first_host(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .size_full()
+            .px_4()
             .flex()
             .flex_col()
             .items_center()
@@ -22,11 +23,14 @@ impl Workspace {
             )
             .child(
                 div()
+                    .max_w_full()
+                    .text_center()
                     .text_color(c(palette().muted))
-                    .child("Save a server to connect with one click, or type user@host to the left to connect once."),
+                    .child("Save a server to connect with one click, or type user@host in the search field to connect once."),
             )
             .child(
                 primary_button("first-host", "Add host")
+                    .debug_selector(|| "first-host".into())
                     .on_click(cx.listener(|t, _, w, cx| t.open_form(None, w, cx))),
             )
             .into_any_element()

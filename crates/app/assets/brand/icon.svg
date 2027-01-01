@@ -1,8 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1b1e"/><stop offset="1" stop-color="#0a0a0b"/></linearGradient>
+    <linearGradient id="bg" x2="0" y2="1">
+      <stop stop-color="#1d1d1e"/>
+      <stop offset="1" stop-color="#0a0a0b"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#343435"/>
+      <stop offset="1" stop-color="#232324"/>
+    </linearGradient>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#bg)"/>
-  <rect x="104" y="104" width="816" height="816" rx="186" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="8"/>
-  <g transform="translate(512 512) scale(26) translate(-12 -12)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18.5C5.5 20.4 18.5 20.4 22 18.5"/><path d="M5.8 18.6C7.6 14 9 8.6 12 5.4C13.7 3.6 15.9 2.7 18.4 3C16.7 3.7 15.6 5 15.5 6.8C15.3 10.8 16 14.8 17.2 18.6"/></g>
+  <path d="M 512 100 L 658 100 C 749 100 796 105 844 141 C 892 177 924 227 924 362 L 924 662 C 924 795 896 843 842 883 C 794 919 741 924 660 924 L 364 924 C 283 924 230 919 182 883 C 128 843 100 795 100 662 L 100 362 C 100 227 132 177 180 141 C 228 105 275 100 366 100 Z" fill="url(#bg)" stroke="url(#edge)" stroke-width="5"/>
+  <g shape-rendering="crispEdges" transform="translate(160 160) scale(44)">
+    <path fill="#749afa" d="M3 2h1v1h1v1H4v1H3V4H2V3h1Z"/>
+    <path fill="#a4bcfd" d="M3 3h1v1H3Z"/>
+    <path fill="#d7d7db" d="M9 1h5v1h-1v1h-1v1h-1v4h1v1h-1v1H5V9H4V7h1V5h1V3h1V2h2Z M2 11h12v1h1v1h-1v1H2v-1H1v-1h1Z"/>
+    <path fill="#808085" d="M11 3h1v1h-1Z M10 4h1v4h-1Z M11 8h1v1h-1Z M4 14h8v1H4Z"/>
+    <path fill="#e8e8eb" d="M9 1h2v1h1v1H9v1H8v2H7v2H6v2H5V9H4V7h1V5h1V3h1V2h2Z M2 11h2v1h1v1h7v1H4v-1H3v-1H2Z M13 11h1v1h-1v1h-2v-1h2Z"/>
+    <path fill="#fafafb" d="M11 1h3v1h-3Z M9 2h2v1H9Z M7 3h1v1H7Z M6 4h1v2H6Z M5 6h1v2H5Z M4 8h1v1H4Z M1 12h2v1H1Z M13 12h2v1h-2Z M7 13h2v1H7Z"/>
+    <path fill="#294bb8" d="M3 9h2v1h6V9h1v2h-1v1H5v-1H3Z"/>
+    <path fill="#3a63ec" d="M4 9h1v1h6v1H9v1H6v-1H4Z"/>
+    <path fill="#749afa" d="M3 9h1v1H3Z M5 10h4v1H5Z"/>
+  </g>
 </svg>

@@ -2,10 +2,7 @@ use gpui::{Anchor, MouseButton, MouseDownEvent, Point};
 
 use super::tab_menu::DraggedTab;
 use super::*;
-use crate::widgets::menu_row;
-
-pub(super) const COLORS: [u32; 6] = [0x5b8def, 0x3fb67b, 0xe2b340, 0xe5604f, 0x9b7be8, 0x3cb8c4];
-const COLOR_NAMES: [&str; 6] = ["blue", "green", "yellow", "red", "purple", "cyan"];
+use crate::widgets::{COLOR_NAMES, TAB_COLORS as COLORS, menu_row, tab_swatch};
 
 impl Workspace {
     pub(super) fn group(&self, id: u64) -> Option<&TabGroup> {
@@ -231,23 +228,13 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(6.))
-            .children(COLORS.iter().enumerate().map(|(i, &color)| {
-                keyboard(div().id(("tg-color", i)))
-                    .size(px(16.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(c(color))
-                    .border_2()
-                    .border_color(if i == g.color {
-                        c(palette().text)
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .tooltip(crate::widgets::tip(COLOR_NAMES[i]))
-                    .on_click(cx.listener(move |t, _, w, cx| {
+            .children((0..COLORS.len()).map(|i| {
+                tab_swatch(("tg-color", i), i, i == g.color).on_click(cx.listener(
+                    move |t, _, w, cx| {
                         t.set_group_color(id, i, cx);
                         t.close_menu(w, cx);
-                    }))
+                    },
+                ))
             }));
         let items = [
             menu_row("tg-rename", "pencil", "Rename group", "")

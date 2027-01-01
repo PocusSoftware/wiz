@@ -3,6 +3,7 @@
 mod keys;
 mod mouse;
 mod paint;
+mod paste;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use wiz_core::terminal::{Link, Match, Terminal};
 use crate::theme::*;
 use crate::widgets::icon_button;
 use crate::widgets::input::{InputEvent, TextInput};
+use crate::widgets::soft_keys::{key_row, soft_keyboard};
 use paint::{paint_grid, snapshot};
 
 /// Find-in-scrollback bar state.
@@ -345,12 +347,6 @@ impl TerminalView {
         true
     }
 
-    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
-        if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-            self.paste(&t, cx);
-        }
-    }
-
     fn drop_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
         let text = dropped_text(paths);
         if !text.is_empty() {
@@ -422,7 +418,7 @@ impl Render for TerminalView {
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
                 this.copy_selection(cx);
             }))
-            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste_clipboard(cx)))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| this.paste_clipboard(window, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &Find, w, cx| this.open_search(w, cx)))
             .on_drop(cx.listener(|this, d: &ExternalPaths, _, cx| this.drop_paths(d.paths(), cx)))
@@ -433,6 +429,7 @@ impl Render for TerminalView {
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
+                    window.request_virtual_keyboard();
                     // Cmd-click (Ctrl-click on Windows) opens a link instead of selecting.
                     if crate::platform::link_click(ev.modifiers)
                         && let Some(l) = this.link_under(ev.position)
@@ -536,7 +533,9 @@ impl Render for TerminalView {
             .flex()
             .flex_col()
             .bg(bg_fill())
+            .child(soft_keyboard(&self.focus))
             .child(div().flex_1().px(px(6.)).py(px(2.)).child(grid))
+            .when(crate::platform::TOUCH && focused, |d| d.child(key_row()))
             .children(search_bar)
             .children(self.context_menu(cx))
             .when_some(notice, |d, text| {

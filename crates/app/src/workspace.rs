@@ -74,6 +74,7 @@ actions!(
     [
         Quit,
         CloseTab,
+        ReopenTab,
         NextTab,
         PrevTab,
         NewHost,
@@ -361,6 +362,7 @@ pub struct Workspace {
     cfg_path: PathBuf,
     conns: HashMap<String, Live>,
     tabs: Vec<Tab>,
+    closed: VecDeque<restore::Closed>,
     groups: Vec<TabGroup>,
     active: usize,
     menu: Option<(Menu, gpui::Point<Pixels>)>,
@@ -382,6 +384,8 @@ pub struct Workspace {
     /// Quit was refused because this many sessions are open.
     quit_notice: Option<usize>,
     tab_scroll: gpui::ScrollHandle,
+    /// Scroll of the dialog in front, to bring the field being typed in into view.
+    overlay_scroll: gpui::ScrollHandle,
     next_id: u64,
     /// Account of the host picked on the hosts page. By account, not index, so it
     /// survives hosts being deleted or reordered.
@@ -413,8 +417,12 @@ pub struct Workspace {
     spots: Rc<Cell<welcome::Spots>>,
 }
 
-/// Width of the window buttons: three 40 px buttons and their border.
-const CONTROLS_W: f32 = 3. * 40. + 1.;
+/// Width of the window buttons: three 40 px buttons and their border, none without them.
+const CONTROLS_W: f32 = if crate::platform::DESKTOP {
+    3. * 40. + 1.
+} else {
+    0.
+};
 
 /// How long a status line message stays up. Errors stay longer so there is time to read them.
 const STATUS_SECS: u64 = 5;
@@ -506,6 +514,7 @@ impl Workspace {
             cfg_path,
             conns: HashMap::new(),
             tabs: vec![],
+            closed: VecDeque::new(),
             groups: Vec::new(),
             active: 0,
             menu: None,
@@ -520,6 +529,7 @@ impl Workspace {
             content_bounds: Rc::new(Cell::new(Default::default())),
             quit_notice: None,
             tab_scroll: gpui::ScrollHandle::new(),
+            overlay_scroll: gpui::ScrollHandle::new(),
             selected: None,
             search,
             folded: HashSet::new(),
@@ -754,6 +764,7 @@ impl Render for Workspace {
         let overlays = self.overlays(cx);
         let menu = self.menu_view(cx);
         let bare = self.chromeless() || self.desktop_fills_screen(window);
+        let inset = window.insets().effective();
 
         div()
             .id("root")
@@ -774,6 +785,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|t, _: &ShowHelp, w, cx| t.toggle_help(w, cx)))
             .on_action(cx.listener(|t, _: &SplitMenu, w, cx| t.open_split_menu(None, w, cx)))
             .on_action(cx.listener(|t, _: &TabMenu, w, cx| t.open_active_tab_menu(w, cx)))
+            .on_action(cx.listener(|t, _: &ReopenTab, w, cx| t.reopen_tab(w, cx)))
             .on_action(cx.listener(|t, _: &CloseTab, w, cx| match t.page {
                 Page::Tab => t.close_current(w, cx),
                 Page::Settings => t.close_settings(w, cx),
@@ -809,52 +821,66 @@ impl Render for Workspace {
             .on_action(cx.listener(|_, _: &ZoomWindow, w, _| w.zoom_window()))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, w, _| w.toggle_fullscreen()))
             .size_full()
-            .flex()
-            .font_family(ui())
-            .text_size(px(12.))
+            .pt(inset.top)
+            .pb(inset.bottom)
+            .pl(inset.left)
+            .pr(inset.right)
             .bg(backdrop())
-            .text_color(c(palette().text))
+            // Overlays are placed against this box, so they stay inside the insets too.
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .size_full()
+                    .relative()
                     .flex()
-                    .flex_col()
-                    .when(!bare, |d| {
-                        d.child(self.tab_bar(window.viewport_size().width, cx))
-                    })
-                    .child({
-                        let cell = self.content_bounds.clone();
+                    .font_family(ui())
+                    .text_size(px(12.))
+                    .text_color(c(palette().text))
+                    .child(
                         div()
                             .flex_1()
-                            .min_h_0()
-                            .relative()
-                            .child(page_in(
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .when(!bare, |d| {
+                                d.child(self.tab_bar(window.viewport_size().width, cx))
+                            })
+                            .child({
+                                let cell = self.content_bounds.clone();
                                 div()
-                                    .size_full()
-                                    .child(self.content(window.viewport_size().width, cx)),
-                                ("page", self.epoch as usize),
-                            ))
-                            // Records the content size, for split layout and divider drags.
-                            .child(
-                                gpui::canvas(
-                                    move |b, window, _| cell.set((b, window.viewport_size())),
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            )
-                            .children(self.tab_drop_zone(cx))
+                                    .flex_1()
+                                    .min_h_0()
+                                    .relative()
+                                    .child(page_in(
+                                        div()
+                                            .size_full()
+                                            .child(self.content(window.viewport_size().width, cx)),
+                                        ("page", self.epoch as usize),
+                                    ))
+                                    // Records the content size, for split layout and divider drags.
+                                    .child(
+                                        gpui::canvas(
+                                            move |b, window, _| {
+                                                cell.set((b, window.viewport_size()))
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .size_full(),
+                                    )
+                                    .children(self.tab_drop_zone(cx))
+                            })
+                            .children(self.pending_rows(cx))
+                            .children(self.status_line(cx)),
+                    )
+                    .children(overlays)
+                    .when(!bare && crate::platform::DESKTOP, |d| {
+                        d.child(Self::window_controls())
                     })
-                    .children(self.pending_rows(cx))
-                    .children(self.status_line(cx)),
+                    // Menus open next to the window buttons, so they go above them.
+                    .children(menu)
+                    .children(crate::platform::resize_handles(window)),
             )
-            .children(overlays)
-            .when(!bare, |d| d.child(Self::window_controls()))
-            // Menus open next to the window buttons, so they go above them.
-            .children(menu)
-            .children(crate::platform::resize_handles(window))
     }
 }
 

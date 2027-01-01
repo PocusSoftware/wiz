@@ -123,7 +123,7 @@ impl TerminalView {
                     cx.stop_propagation();
                 }
                 ("v", false) => {
-                    self.paste_clipboard(cx);
+                    self.paste_clipboard(window, cx);
                     cx.stop_propagation();
                 }
                 ("f", false) => {
@@ -146,7 +146,7 @@ impl TerminalView {
             return;
         }
         if crate::platform::terminal_paste(*m, &k.key) {
-            self.paste_clipboard(cx);
+            self.paste_clipboard(window, cx);
             cx.stop_propagation();
             return;
         }

@@ -17,6 +17,20 @@ pub use super::ctrl::{
 
 pub const PASTE_KEYS: &[&str] = &["Shift+Insert"];
 
+/// Programs on this device (a shell, Docker, an editor, an SSH agent) can be used.
+pub const LOCAL_SHELL: bool = true;
+
+/// Wiz updates itself from the releases on GitHub.
+pub const UPDATES: bool = true;
+
+/// Wiz runs in windows on a desktop: they have window buttons, more can open, the app quits,
+/// and the desktop can show through.
+pub const DESKTOP: bool = true;
+
+/// Input is touch: typing arrives from the on-screen keyboard as text, not key presses,
+/// and there is no right click.
+pub const TOUCH: bool = false;
+
 pub const RSYNC: bool = false;
 
 pub const OS: gpui::OperatingSystem = gpui::OperatingSystem::Linux;

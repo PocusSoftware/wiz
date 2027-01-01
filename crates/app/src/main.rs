@@ -23,8 +23,8 @@ use wiz_core::{privacy, rsync};
 use views::terminal;
 use workspace::{
     CloseTab, Minimize, NewHost, NextPane, NextTab, OpenSettings, PrevPane, PrevTab, QuickConnect,
-    Quit, ResetZoom, ShowHelp, Snippets, SplitDown, SplitLeft, SplitMenu, SplitPane, SplitRight,
-    SplitUp, ToggleFullScreen, Workspace, ZoomIn, ZoomOut, ZoomWindow,
+    Quit, ReopenTab, ResetZoom, ShowHelp, Snippets, SplitDown, SplitLeft, SplitMenu, SplitPane,
+    SplitRight, SplitUp, ToggleFullScreen, Workspace, ZoomIn, ZoomOut, ZoomWindow,
 };
 
 /// "0.1.0 (abc1234)": the workspace version plus the commit it was built from, when known.
@@ -113,6 +113,7 @@ fn main() {
                     MenuItem::action("Snippets...", Snippets),
                     MenuItem::separator(),
                     MenuItem::action("Close Tab", CloseTab),
+                    MenuItem::action("Reopen Closed Tab", ReopenTab),
                 ],
                 disabled: false,
             },

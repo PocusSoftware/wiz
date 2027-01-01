@@ -24,7 +24,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_menu(Menu::TabList, point(at.x, px(TITLEBAR_H)), window, cx);
+        let top = px(TITLEBAR_H) + window.insets().effective().top;
+        self.open_menu(Menu::TabList, point(at.x, top), window, cx);
     }
 
     pub(super) fn tab_list_view(&self, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {

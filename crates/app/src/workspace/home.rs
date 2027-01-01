@@ -242,7 +242,7 @@ impl Workspace {
                     .border_r_1()
                     .border_color(c(palette().border_variant))
             })
-            .when(!wide, Styled::flex_1)
+            .when(!wide, |d| d.flex_1().min_w_0())
             .child(
                 div()
                     .p_2()
@@ -270,22 +270,30 @@ impl Workspace {
                     .px_1()
                     .flex()
                     .flex_col()
-                    .children(rows),
+                    .map(|d| {
+                        if !wide && rows.is_empty() && query.is_empty() {
+                            d.child(self.first_host(cx))
+                        } else {
+                            d.children(rows)
+                        }
+                    }),
             )
-            .child(self.local_row(
-                "local-terminal",
-                "terminal",
-                "Local terminal",
-                |t, w, cx| t.open_local_shell(None, None, w, cx),
-                cx,
-            ))
-            .child(self.local_row(
-                "local-docker",
-                "container",
-                "Local Docker",
-                |t, w, cx| t.open_local_docker(None, w, cx),
-                cx,
-            ));
+            .when(crate::platform::LOCAL_SHELL, |d| {
+                d.child(self.local_row(
+                    "local-terminal",
+                    "terminal",
+                    "Local terminal",
+                    |t, w, cx| t.open_local_shell(None, None, w, cx),
+                    cx,
+                ))
+                .child(self.local_row(
+                    "local-docker",
+                    "container",
+                    "Local Docker",
+                    |t, w, cx| t.open_local_docker(None, w, cx),
+                    cx,
+                ))
+            });
 
         div()
             .id("home")
@@ -506,14 +514,17 @@ impl Workspace {
                 }
             })
             .on_drop(cx.listener(move |t, d: &DraggedHost, _, cx| t.drop_host(&d.account, ix, cx)))
-            .on_click(cx.listener(move |t, ev: &ClickEvent, w, cx| {
-                if !wide || ev.click_count() >= 2 {
-                    t.open_host(ix, Open::Shell, w, cx);
-                } else {
-                    t.selected = Some(account.clone());
-                    cx.notify();
-                }
-            }))
+            .on_click({
+                let account = account.clone();
+                cx.listener(move |t, ev: &ClickEvent, w, cx| {
+                    if !wide || ev.click_count() >= 2 {
+                        t.open_host(ix, Open::Shell, w, cx);
+                    } else {
+                        t.selected = Some(account.clone());
+                        cx.notify();
+                    }
+                })
+            })
             .child(icon(
                 &card_icon(h, crate::prefs::get().show_os_logos()),
                 16.,
@@ -553,6 +564,18 @@ impl Workspace {
                         } else {
                             palette().yellow
                         })))),
+                )
+            })
+            // The right click menu, for a touch screen that has no right click.
+            .when(crate::platform::TOUCH, |d| {
+                d.child(
+                    icon_button(("host-menu", ix), "ellipsis", "More", palette().muted).on_click(
+                        cx.listener(move |t, ev: &ClickEvent, w, cx| {
+                            cx.stop_propagation();
+                            t.selected = Some(account.clone());
+                            t.open_menu(Menu::Hosts(Some(account.clone())), ev.position(), w, cx);
+                        }),
+                    ),
                 )
             })
     }

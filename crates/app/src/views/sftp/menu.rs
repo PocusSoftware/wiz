@@ -63,7 +63,10 @@ impl SftpView {
                 Side::Left => "arrow-right",
                 Side::Right => "arrow-left",
             };
-            if single {
+            // Files open in a local editor, which only a desktop has.
+            let opens =
+                p.entries.get(p.cursor).is_some_and(|e| e.is_dir) || crate::platform::LOCAL_SHELL;
+            if single && opens {
                 items.push(
                     item(
                         "ctx-open",

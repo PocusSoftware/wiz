@@ -345,6 +345,7 @@ impl Render for AccentPicker {
         let size = self.size;
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_1p5()
             .child(

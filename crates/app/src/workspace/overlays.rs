@@ -44,7 +44,10 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )
         };
-        let overlay = |id: &'static str, child: AnyElement, dismiss: Option<Dismiss>| {
+        let make = |id: &'static str,
+                    child: AnyElement,
+                    dismiss: Option<Dismiss>,
+                    scroll: Option<gpui::ScrollHandle>| {
             fade_in(
                 div()
                     .absolute()
@@ -52,6 +55,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .p_2()
                     .bg(scrim())
                     // Clicks, hovers and scrolls stop here, not on the window behind.
                     .occlude()
@@ -60,21 +64,34 @@ impl Workspace {
                     // buttons: Windows' hit test would take them for title bar otherwise.
                     .child(drag_strip())
                     .child(pop_in(
+                        // A dialog taller than the window, as on a phone, scrolls.
                         div()
+                            .id((id, 2usize))
+                            .max_w_full()
+                            .max_h_full()
+                            .overflow_y_scroll()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(child),
+                            .child(child)
+                            .when_some(scroll, |d, scroll| {
+                                d.track_scroll(&scroll).child(reveal_focused(scroll))
+                            }),
                         (id, 1usize),
                     )),
                 (id, 0usize),
             )
             .into_any_element()
         };
+        // Dialogs that can show over another one keep their own scrolling.
+        let plain = |id, child, dismiss| make(id, child, dismiss, None);
+        let overlay =
+            |id, child, dismiss| make(id, child, dismiss, Some(self.overlay_scroll.clone()));
         let trust_dialog =
             self.trust.front().map(|req| {
-                overlay(
+                plain(
                     "trust",
                     div()
                         .w(px(380.))
+                        .max_w_full()
                         .p_3()
                         .flex()
                         .flex_col()
@@ -361,9 +378,9 @@ impl Workspace {
         let code = self
             .code
             .clone()
-            .map(|d| overlay("code", d.into_any_element(), None));
+            .map(|d| plain("code", d.into_any_element(), None));
         let quit_dialog = self.quit_notice.map(|n| {
-            overlay(
+            plain(
                 "quit-notice",
                 div()
                     .w(px(340.))
@@ -462,4 +479,34 @@ fn fingerprint(label: &'static str, value: String) -> impl IntoElement {
         .gap_1()
         .child(div().text_xs().text_color(c(palette().muted)).child(label))
         .child(div().text_xs().font_family(mono()).child(value))
+}
+
+/// Scrolls a dialog just enough to show the field a text input asked to reveal (see
+/// `TextInput`), for one that gets focus below the fold or behind an on-screen keyboard.
+/// Placed after the dialog, so the input has asked by the time this runs.
+fn reveal_focused(scroll: gpui::ScrollHandle) -> impl IntoElement {
+    const ROOM: Pixels = px(8.);
+    gpui::canvas(
+        move |_, window, _| {
+            let Some(field) = window.take_autoscroll() else {
+                return;
+            };
+            let view = scroll.bounds();
+            let shift = if field.bottom() + ROOM > view.bottom() {
+                view.bottom() - field.bottom() - ROOM
+            } else if field.top() - ROOM < view.top() {
+                view.top() - field.top() + ROOM
+            } else {
+                return;
+            };
+            let at = scroll.offset();
+            let y = (at.y + shift).clamp(-scroll.max_offset().y, px(0.));
+            scroll.set_offset(gpui::point(at.x, y));
+            // A refresh asked for while drawing is lost on iOS, so it waits a frame.
+            window.on_next_frame(|window, _| window.refresh());
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }

@@ -15,6 +15,7 @@ fn a_snapshot_is_read_back_once() {
     let snapshot = Snapshot {
         tabs: vec![Tab {
             label: "web".into(),
+            layout: None,
             name: Some("logs".into()),
             pinned: true,
             group: Some(0),
@@ -49,6 +50,7 @@ fn a_snapshot_is_read_back_once() {
     std::fs::write(&file, key.seal("restore", old).unwrap()).unwrap();
     let old = restore::take(&key).expect("a snapshot from before tab groups");
     assert_eq!(old.tabs[0].group, None);
+    assert_eq!(old.tabs[0].layout, None);
     assert!(old.groups.is_empty());
 
     std::fs::write(&file, key.seal("restore", b"not json").unwrap()).unwrap();

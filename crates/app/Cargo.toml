@@ -30,6 +30,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 
+# Without the Metal toolchain from Xcode, the shaders are compiled when the app starts.
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_platform = { workspace = true, features = ["runtime_shaders"] }
+
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6.2"
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

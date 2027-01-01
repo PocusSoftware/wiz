@@ -16,7 +16,7 @@ use wiz_core::secrets::{self, Kind};
 
 use super::{actions, choice, field};
 use crate::widgets::input::{Hide, InputEvent, TextInput};
-use crate::widgets::{close_button, dialog, dialog_header};
+use crate::widgets::{TAB_COLORS, close_button, dialog, dialog_header, tab_swatch};
 
 /// How the host logs in, as picked in the form.
 #[derive(Clone, Copy, PartialEq)]
@@ -55,6 +55,7 @@ pub struct HostForm {
     name: Entity<TextInput>,
     group: Entity<TextInput>,
     tags: Entity<TextInput>,
+    tab_color: Option<usize>,
     host: Entity<TextInput>,
     port: Entity<TextInput>,
     user: Entity<TextInput>,
@@ -132,6 +133,7 @@ impl HostForm {
             Start::Edit(i, h) => (Some(i), Some(h.clone()), None, Some(h)),
             Start::Copy(h) => (None, None, Some(h.account()), Some(h)),
         };
+        let tab_color = shown.as_ref().and_then(|h| h.tab_color);
         let logo = shown
             .as_ref()
             .and_then(|h| h.logo.as_deref())
@@ -185,6 +187,7 @@ impl HostForm {
             name,
             group,
             tags,
+            tab_color,
             host,
             port,
             user,
@@ -330,6 +333,7 @@ impl HostForm {
             os,
             logo: self.logo.map(Into::into),
             tags,
+            tab_color: self.tab_color,
             startup: Some(get(&self.startup)).filter(|s| ssh && !s.is_empty()),
             forward_agent: ssh && self.forward_agent,
             forward_x11: ssh && self.forward_x11,
@@ -417,9 +421,20 @@ impl HostForm {
             prompt: Some("Choose private key".into()),
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(p) = paths.first()
-            {
+            let paths = match rx.await {
+                Ok(Ok(Some(paths))) => paths,
+                // No file picker on this system: say so rather than doing nothing.
+                Ok(Err(e)) => {
+                    this.update(cx, |t, cx| {
+                        t.error = Some(format!("Could not open the file picker: {e}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+                _ => return,
+            };
+            if let Some(p) = paths.first() {
                 let s = p.to_string_lossy().to_string();
                 this.update(cx, |t, cx| {
                     t.key_path.update(cx, |i, cx| {
@@ -502,6 +517,34 @@ impl Render for HostForm {
                     .child(self.folder_field(cx).flex_1().min_w_0()),
             )
             .child(field("Tags", &self.tags))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::widgets::label("Tab color"))
+                    .children((0..TAB_COLORS.len()).map(|i| {
+                        tab_swatch(("host-color", i), i, self.tab_color == Some(i))
+                            .tab_index(1)
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                t.tab_color = Some(i);
+                                cx.notify();
+                            }))
+                    }))
+                    .child(
+                        crate::widgets::icon_button(
+                            "clear-color",
+                            "x",
+                            "Clear tab color",
+                            crate::theme::palette().muted,
+                        )
+                        .tab_index(1)
+                        .on_click(cx.listener(|t, _, _, cx| {
+                            t.tab_color = None;
+                            cx.notify();
+                        })),
+                    ),
+            )
             .child(
                 div()
                     .flex()

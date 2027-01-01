@@ -2,6 +2,13 @@
 
 use super::*;
 
+struct LoadedHosts {
+    key: DataKey,
+    cfg: Config,
+    others: wiz_core::Result<()>,
+    snapshot: Option<wiz_core::restore::Snapshot>,
+}
+
 impl Workspace {
     /// Read the saved hosts off the UI thread, since the key may come from the Keychain. A
     /// locked secrets file asks for the master password first. The plaintext files of an
@@ -18,7 +25,13 @@ impl Workspace {
                     HostKeyVerifier::take_in_legacy(&HostKeyVerifier::default_path()?, &key)
                 })
                 .and_then(|()| CertVerifier::take_in_legacy(&CertVerifier::default_path()?, &key));
-            Ok::<_, wiz_core::Error>((key, cfg, others))
+            let snapshot = wiz_core::restore::take(&key);
+            Ok::<_, wiz_core::Error>(LoadedHosts {
+                key,
+                cfg,
+                others,
+                snapshot,
+            })
         });
         cx.spawn_in(window, async move |this, cx| {
             let r = task.await;
@@ -30,20 +43,26 @@ impl Workspace {
 
     fn hosts_loaded(
         &mut self,
-        r: wiz_core::Result<(DataKey, Config, wiz_core::Result<()>)>,
+        r: wiz_core::Result<LoadedHosts>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match r {
-            Ok((key, cfg, others)) => {
+            Ok(LoadedHosts {
+                key,
+                cfg,
+                others,
+                snapshot,
+            }) => {
                 self.cfg = cfg;
                 self.hosts_state = HostsState::Ready(key);
                 if let Err(e) = others {
                     self.set_status(format!("Could not encrypt the older files: {e}"), true);
                 }
                 self.refresh_tokens(cx);
-                // Terminals open before an update's restart come back now.
-                self.restore_saved(window, cx);
+                if let Some(saved) = snapshot {
+                    self.restore_saved(saved, window, cx);
+                }
             }
             Err(wiz_core::Error::Locked) => {
                 self.hosts_state = HostsState::Locked;

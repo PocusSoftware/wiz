@@ -1934,6 +1934,42 @@ fn hosts_page_click_picks_wide_and_opens_narrow(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_narrow_empty_hosts_page_offers_to_add_one(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    root.update(cx, |r, cx| {
+        r.cfg.hosts.clear();
+        cx.notify();
+    });
+    cx.simulate_resize(size(px(390.), px(800.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("first-host").is_some());
+}
+
+#[gpui::test]
+fn a_field_below_the_fold_of_a_dialog_scrolls_into_view(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    cx.simulate_resize(size(px(390.), px(300.)));
+    root.update_in(cx, |r, w, cx| r.open_form(None, w, cx));
+    wait(cx, &root, "the form", |r, _| {
+        matches!(r.overlay, Some(Overlay::Form(_)))
+    });
+    let offset =
+        |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.overlay_scroll.offset().y);
+    assert_eq!(offset(cx), px(0.));
+    // Tab on to the fields lower in the form, out of sight in a window this short.
+    for _ in 0..8 {
+        cx.simulate_keystrokes("tab");
+    }
+    cx.run_until_parked();
+    assert!(
+        offset(cx) < px(0.),
+        "the form did not scroll to the focused field"
+    );
+}
+
+#[gpui::test]
 fn host_list_menus(cx: &mut TestAppContext) {
     let _g = setup();
     let (root, cx) = open_root(cx);
@@ -2079,6 +2115,7 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
     let saved = Snapshot {
         tabs: vec![
             SavedTab {
+                layout: None,
                 label: "Local".into(),
                 name: Some("build".into()),
                 pinned: true,
@@ -2090,6 +2127,7 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
                 }],
             },
             SavedTab {
+                layout: None,
                 label: "Local".into(),
                 name: None,
                 pinned: false,
@@ -2146,7 +2184,7 @@ fn terminals_saved_before_an_update_come_back_with_their_content(cx: &mut TestAp
     let after = text.split("before the update").nth(1).unwrap_or_default();
     assert!(!after.trim().is_empty(), "no shell attached: {text:?}");
 
-    root.read_with(cx, Workspace::save_for_restart);
+    restore::save(&root.read_with(cx, Workspace::snapshot), &key).unwrap();
     let again = restore::take(&key).unwrap();
     assert_eq!(again.tabs.len(), 2);
     assert_eq!(again.tabs[0].name.as_deref(), Some("build"));
@@ -2358,4 +2396,58 @@ fn an_rdp_host_opens_its_desktop_directly_and_through_a_jump_host(cx: &mut TestA
     );
     let known = std::fs::read_to_string(CertVerifier::default_path().unwrap()).unwrap();
     assert_eq!(known.lines().count(), 1, "{known}");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn reopen_preserves_split_order_focus_and_sizes(cx: &mut TestAppContext) {
+    let _g = setup();
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, |r, w, cx| r.open_local_shell(None, None, w, cx));
+    wait(cx, &root, "a local tab", |r, _| r.tabs.len() == 1);
+    cx.dispatch_action(SplitUp);
+    wait(cx, &root, "a split", |r, _| r.tabs[0].panes.len() == 2);
+    root.update_in(cx, |r, w, cx| {
+        let t = &mut r.tabs[0];
+        t.rows[0] = vec![Spring::new(0.3), Spring::new(0.7)];
+        t.name = Some("build".into());
+        r.close_tab(0, w, cx);
+        assert!(r.tabs.is_empty());
+    });
+    cx.dispatch_action(ReopenTab);
+    cx.run_until_parked();
+    root.read_with(cx, |r, cx| {
+        let tab = r.active_terminal().unwrap();
+        assert_eq!(tab.name.as_deref(), Some("build"));
+        assert_eq!(tab.layout, [vec![1, 0]]);
+        assert_eq!(tab.focused, 1);
+        assert_eq!(tab.rows[0][0].target, 0.3);
+        assert!(r.closed.is_empty());
+        let snapshot = r.snapshot(cx);
+        let layout = snapshot.tabs[0].layout.as_ref().unwrap();
+        assert_eq!(layout.heights, [vec![0.3, 0.7]]);
+        assert_eq!(layout.columns, tab.layout);
+    });
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn restore_on_quit_is_opt_in_and_encrypted(cx: &mut TestAppContext) {
+    let _g = setup();
+    assert!(!crate::prefs::get().restore_sessions());
+    let (root, cx) = open_root(cx);
+    root.update_in(cx, |r, w, cx| r.open_local_shell(None, None, w, cx));
+    wait(cx, &root, "a local tab", |r, _| {
+        r.tabs.len() == 1 && matches!(r.hosts_state, HostsState::Ready(_))
+    });
+    crate::prefs::update(|s| s.restore_sessions = Some(true)).unwrap();
+    root.update_in(cx, Workspace::request_quit);
+    let path = wiz_core::config_dir().unwrap().join("restore.enc");
+    assert!(!path.exists());
+    root.update(cx, Workspace::close_all_and_quit);
+    cx.run_until_parked();
+    let key = DataKey::current().unwrap();
+    let saved = wiz_core::restore::take(&key).unwrap();
+    assert_eq!(saved.tabs.len(), 1);
+    assert!(saved.tabs[0].panes[0].account.is_empty());
 }

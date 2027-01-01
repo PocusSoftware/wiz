@@ -38,6 +38,7 @@ impl SftpView {
     ) -> Vec<gpui::Stateful<gpui::Div>> {
         let p = self.pane(side);
         let active = self.active == side;
+        let compact = self.compact;
         range
             .filter_map(|ix| p.entries.get(ix).map(|e| (ix, e.clone())))
             .map(|(ix, e)| {
@@ -56,7 +57,7 @@ impl SftpView {
                 div()
                     .id((side.tag(), ix))
                     .w_full()
-                    .h(px(22.))
+                    .h(px(row_h()))
                     .px(px(8.))
                     .flex()
                     .items_center()
@@ -90,7 +91,10 @@ impl SftpView {
                         }),
                     )
                     .on_click(cx.listener(move |t, ev: &ClickEvent, _, cx| {
-                        if ev.click_count() >= 2 {
+                        // A tap opens a folder: a double tap is too fiddly on a touch screen.
+                        let tap_dir = crate::platform::TOUCH
+                            && t.pane(side).entries.get(ix).is_some_and(|e| e.is_dir);
+                        if ev.click_count() >= 2 || tap_dir {
                             t.open_dir(side, ix, cx);
                         } else if ev.modifiers() == Default::default()
                             && t.pane(side).selected.len() > 1
@@ -130,14 +134,39 @@ impl SftpView {
                                 human_size(e.size)
                             }),
                     )
-                    .child(
-                        div()
-                            .w(px(104.))
-                            .flex_none()
-                            .text_color(c(palette().placeholder))
-                            .whitespace_nowrap()
-                            .child(fmt_time(e.modified)),
-                    )
+                    .when(!compact, |d| {
+                        d.child(
+                            div()
+                                .w(px(104.))
+                                .flex_none()
+                                .text_color(c(palette().placeholder))
+                                .whitespace_nowrap()
+                                .child(fmt_time(e.modified)),
+                        )
+                    })
+                    // The right click menu, for a touch screen that has no right click.
+                    .when(crate::platform::TOUCH, |d| {
+                        d.child(
+                            icon_button(
+                                (
+                                    match side {
+                                        Side::Left => "a-more",
+                                        Side::Right => "b-more",
+                                    },
+                                    ix,
+                                ),
+                                "ellipsis",
+                                "More",
+                                palette().muted,
+                            )
+                            .on_click(cx.listener(
+                                move |t, ev: &ClickEvent, w, cx| {
+                                    cx.stop_propagation();
+                                    t.open_context(side, Some(ix), ev.position(), w, cx);
+                                },
+                            )),
+                        )
+                    })
             })
             .collect()
     }
@@ -197,11 +226,17 @@ impl SftpView {
                     .justify_end()
                     .child(cell("h-size", "Size", SortKey::Size)),
             )
-            .child(div().w(px(104.)).flex_none().child(cell(
-                "h-mod",
-                "Modified",
-                SortKey::Modified,
-            )))
+            .when(!self.compact, |d| {
+                d.child(div().w(px(104.)).flex_none().child(cell(
+                    "h-mod",
+                    "Modified",
+                    SortKey::Modified,
+                )))
+            })
+            // Room for the menu button on each row.
+            .when(crate::platform::TOUCH, |d| {
+                d.child(div().w(px(24.)).flex_none())
+            })
     }
 
     pub(super) fn pane_view(&self, side: Side, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -450,6 +485,24 @@ impl SftpView {
                             .child(icon("chevron-down", 10., palette().muted)),
                     )
                     .child(div().flex_1())
+                    // With one pane showing, this flips to the other one.
+                    .when(self.compact, |d| {
+                        d.child(
+                            icon_button(
+                                (side.tag(), 1010usize),
+                                "arrow-left-right",
+                                format!("Show {}", self.pane(side.other()).source.label()),
+                                palette().muted,
+                            )
+                            .debug_selector(|| "sftp-swap".into())
+                            .on_click(cx.listener(
+                                move |t, _, _, cx| {
+                                    t.active = side.other();
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    })
                     .when(p.loading, |d| {
                         d.child(div().text_color(c(palette().placeholder)).child("loading"))
                     })

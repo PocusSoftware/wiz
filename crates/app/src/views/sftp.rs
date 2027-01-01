@@ -9,7 +9,7 @@ mod panes;
 mod tests;
 mod transfers;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -284,12 +284,7 @@ enum Prompt {
     NewFolder(Side),
     Rename(Side, String),
     Delete(Side, Vec<String>),
-    Conflict {
-        origin: Origin,
-        to: Side,
-        names: Vec<String>,
-        existing: Vec<String>,
-    },
+    Conflict { job: Job, existing: Vec<String> },
 }
 
 fn base_name(name: &str) -> &str {
@@ -348,7 +343,7 @@ pub struct SftpView {
     hosts: Vec<(String, String)>,
     menu: Option<Menu>,
     active: Side,
-    prompt: Option<Prompt>,
+    prompts: VecDeque<Prompt>,
     prompt_input: Entity<TextInput>,
     confirm_focus: FocusHandle,
     transfers: Vec<Transfer>,
@@ -356,6 +351,9 @@ pub struct SftpView {
     next_id: u64,
     edits: Vec<Edit>,
     split: f32,
+    /// The window is too narrow for two panes: only the active one shows, without dates.
+    /// Set on each render, for the rows drawn later.
+    compact: bool,
     /// Whether the half-second ticker is running.
     ticking: bool,
 }
@@ -395,6 +393,11 @@ struct Edit {
     mtime: Option<SystemTime>,
     state: EState,
     synced_at: Option<jiff::ZonedDateTime>,
+}
+
+/// Height of a file row: taller on a touch screen, to hit with a finger.
+fn row_h() -> f32 {
+    if crate::platform::TOUCH { 34. } else { 22. }
 }
 
 fn human_size(n: u64) -> String {
@@ -462,7 +465,7 @@ impl SftpView {
             hosts,
             menu: None,
             active: Side::Right,
-            prompt: None,
+            prompts: VecDeque::new(),
             prompt_input: cx.new(|cx| TextInput::new("name", false, cx)),
             confirm_focus: cx.focus_handle(),
             transfers: vec![],
@@ -470,6 +473,7 @@ impl SftpView {
             next_id: 1,
             edits: vec![],
             split: 0.5,
+            compact: false,
             ticking: false,
         }
     }
@@ -536,6 +540,7 @@ impl SftpView {
 
     /// Point a pane at a different local/remote source and open its home.
     pub fn set_source(&mut self, side: Side, source: Source, cx: &mut Context<Self>) {
+        self.dismiss_file_prompt(side);
         let p = self.pane_mut(side);
         p.source = source;
         p.path.clear();
@@ -586,7 +591,8 @@ impl Focusable for SftpView {
 }
 
 impl Render for SftpView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.compact = crate::widgets::compact(window.viewport_size().width);
         let divider = div()
             .id("sftp-split")
             .w(px(5.))
@@ -621,24 +627,29 @@ impl Render for SftpView {
                             cx.notify();
                         },
                     ))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex_basis(relative(self.split))
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .child(self.pane_view(Side::Left, cx)),
-                    )
-                    .child(divider)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .child(self.pane_view(Side::Right, cx)),
-                    ),
+                    .map(|d| {
+                        if self.compact {
+                            return d.child(self.pane_view(self.active, cx));
+                        }
+                        d.child(
+                            div()
+                                .flex_none()
+                                .flex_basis(relative(self.split))
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .child(self.pane_view(Side::Left, cx)),
+                        )
+                        .child(divider)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .child(self.pane_view(Side::Right, cx)),
+                        )
+                    }),
             )
             .children(self.prompt_bar(cx))
             .children(self.edit_bar(cx))

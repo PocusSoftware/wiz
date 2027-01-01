@@ -32,10 +32,11 @@ impl SftpView {
                                 Nav::Reload => {}
                             }
                         }
-                        if how != Nav::Reload || p.path != canon {
+                        let changed = p.path != canon;
+                        if how != Nav::Reload || changed {
                             p.error = None;
                         }
-                        if p.path != canon {
+                        if changed {
                             p.filter = None;
                             p.query.clear();
                             p.deep = false;
@@ -49,6 +50,9 @@ impl SftpView {
                         p.rebuild();
                         p.input.update(cx, |i, _| i.set_value(&canon));
                         p.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        if changed {
+                            t.dismiss_file_prompt(side);
+                        }
                     }
                     Err(e) => {
                         p.error = Some(e.to_string().into());
@@ -100,7 +104,7 @@ impl SftpView {
         let target = p.source.join(&p.path, &e.name);
         if e.is_dir {
             self.go(side, target, Nav::New, cx);
-        } else {
+        } else if crate::platform::LOCAL_SHELL {
             let (name, size) = (base_name(&e.name).to_string(), e.size);
             self.open_file(side, name, target, size, cx);
         }
@@ -155,7 +159,7 @@ impl SftpView {
         let h = &self.pane(side).scroll;
         let (top, rows) = {
             let st = h.0.borrow();
-            let row_h = px(22.);
+            let row_h = px(row_h());
             let top = (-st.base_handle.offset().y / row_h).floor().max(0.0) as usize;
             let view = st.last_item_size.map(|s| s.item.height).unwrap_or(px(440.));
             (top, ((view / row_h) as usize).max(1))

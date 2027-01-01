@@ -17,6 +17,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tag matches Cargo.toml
         run: test "v$(scripts/version.sh)" = "$GITHUB_REF_NAME"
+      - name: Check installer version guard
+        run: |
+          scripts/version.sh --check-install "$(scripts/version.sh)"
+          scripts/version.sh --check-install 0.0.1
+          if scripts/version.sh --check-install 999.0.0; then exit 1; fi
 
   windows:
     needs: version

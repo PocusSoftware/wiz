@@ -5,10 +5,11 @@ pub mod accent;
 pub mod anim;
 pub mod input;
 pub mod slider;
+pub mod soft_keys;
 
 use gpui::{
-    Action, AnyView, App, Context, Div, ElementId, IntoElement, KeyDownEvent, MouseButton, Render,
-    SharedString, Stateful, Window, actions, div, prelude::*, px, svg,
+    Action, AnyView, App, Context, Div, ElementId, IntoElement, KeyDownEvent, MouseButton, Pixels,
+    Render, SharedString, Stateful, Window, actions, div, prelude::*, px, svg,
 };
 
 use crate::theme::*;
@@ -16,6 +17,24 @@ use crate::theme::*;
 // The arrow keys on a focused control, handled by the window (which keeps focus inside an
 // open dialog).
 actions!(widgets, [FocusNext, FocusPrev]);
+
+pub const TAB_COLORS: [u32; 6] = [0x5b8def, 0x3fb67b, 0xe2b340, 0xe5604f, 0x9b7be8, 0x3cb8c4];
+pub const COLOR_NAMES: [&str; 6] = ["blue", "green", "yellow", "red", "purple", "cyan"];
+
+pub fn tab_swatch(id: impl Into<ElementId>, i: usize, selected: bool) -> Stateful<Div> {
+    keyboard(div().id(id))
+        .size(px(16.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(c(TAB_COLORS[i]))
+        .border_2()
+        .border_color(if selected {
+            c(palette().text)
+        } else {
+            gpui::transparent_black()
+        })
+        .tooltip(tip(COLOR_NAMES[i]))
+}
 
 struct Tip(SharedString);
 
@@ -132,7 +151,7 @@ pub fn menu_panel(width: f32) -> Div {
         .text_color(c(palette().text))
 }
 
-/// A menu row: icon, text, and a muted note on the right.
+/// A menu row: icon, text, and a muted note (its key shortcut) on the right.
 pub fn menu_row(
     id: impl Into<ElementId>,
     icon_name: &str,
@@ -172,15 +191,18 @@ fn tinted_menu_row(
         .text_color(c(color))
         .child(icon(icon_name, 14., color))
         .child(div().flex_1().min_w_0().truncate().child(text.into()))
-        .child(
-            div()
-                .flex_shrink_0()
-                .max_w(px(120.))
-                .truncate()
-                .text_xs()
-                .text_color(c(palette().placeholder))
-                .child(note.into()),
-        )
+        // Key shortcuts mean nothing without a keyboard.
+        .when(!crate::platform::TOUCH, |d| {
+            d.child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(px(120.))
+                    .truncate()
+                    .text_xs()
+                    .text_color(c(palette().placeholder))
+                    .child(note.into()),
+            )
+        })
 }
 
 pub fn surface<E: Styled>(el: E) -> E {
@@ -192,7 +214,12 @@ pub fn surface<E: Styled>(el: E) -> E {
 }
 
 pub fn dialog<E: Styled>(el: E, width: f32) -> E {
-    surface(el.w(px(width)).p_3().flex().flex_col().gap_2())
+    surface(el.w(px(width)).max_w_full().p_3().flex().flex_col().gap_2())
+}
+
+/// A window too narrow for side by side panes, like a phone held upright.
+pub fn compact(width: Pixels) -> bool {
+    width < px(600.)
 }
 
 pub fn dialog_header(title: impl IntoElement, close: impl IntoElement) -> Div {

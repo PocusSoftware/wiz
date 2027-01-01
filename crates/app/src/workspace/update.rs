@@ -69,8 +69,7 @@ impl Workspace {
                 .await;
             match r {
                 Ok(()) => {
-                    this.update(cx, |t, cx| t.save_for_restart(cx)).ok();
-                    cx.update(|cx| cx.quit());
+                    this.update(cx, |t, cx| t.save_and_quit(cx)).ok();
                 }
                 Err(e) => {
                     this.update(cx, |t, cx| {

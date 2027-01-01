@@ -190,6 +190,7 @@ fn copy_starts_as_a_new_host_with_the_same_settings(cx: &mut TestAppContext) {
         os: Some("ubuntu".into()),
         logo: Some("debian".into()),
         tags: vec!["eu".into()],
+        tab_color: Some(3),
         startup: Some("tmux attach".into()),
         ..Host::new("web", "example.com", 2222, "deploy", AuthMethod::Agent)
     };
@@ -216,6 +217,7 @@ fn copy_starts_as_a_new_host_with_the_same_settings(cx: &mut TestAppContext) {
     assert_eq!(copy.user, "deploy");
     assert_eq!(copy.group.as_deref(), Some("Prod"));
     assert_eq!(copy.tags, ["eu"]);
+    assert_eq!(copy.tab_color, Some(3));
     assert_eq!(copy.startup.as_deref(), Some("tmux attach"));
     assert_eq!(copy.logo.as_deref(), Some("debian"));
     assert_eq!(copy.auth, AuthMethod::Agent);

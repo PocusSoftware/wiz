@@ -136,3 +136,42 @@ fn right_click_opens_the_menu_and_escape_closes_it(cx: &mut gpui::TestAppContext
     cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |v, _| v.menu.is_none()));
 }
+
+#[gpui::test]
+fn clipboard_paste_checks_line_breaks_before_writing(cx: &mut gpui::TestAppContext) {
+    use gpui::ClipboardItem;
+    use tokio::sync::mpsc;
+    use wiz_core::session::{Shell, ShellInput};
+
+    let (input, mut sent) = mpsc::channel(16);
+    let (_tx, events) = mpsc::channel(16);
+    let (view, cx) =
+        cx.add_window_view(|_, cx| super::TerminalView::new(Shell { input, events }, None, cx));
+    let mut typed = || {
+        std::iter::from_fn(|| sent.try_recv().ok())
+            .flat_map(|m| match m {
+                ShellInput::Data(d) => d,
+                _ => Vec::new(),
+            })
+            .collect::<Vec<_>>()
+    };
+    cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\n".into()));
+    view.update_in(cx, super::TerminalView::paste_clipboard);
+    assert!(cx.has_pending_prompt());
+    assert!(typed().is_empty());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(typed().is_empty());
+    view.update_in(cx, super::TerminalView::paste_clipboard);
+    cx.write_to_clipboard(ClipboardItem::new_string("changed".into()));
+    cx.simulate_prompt_answer("Paste");
+    cx.run_until_parked();
+    assert_eq!(typed(), b"one\rtwo\r");
+    view.update_in(cx, super::TerminalView::paste_clipboard);
+    assert_eq!(typed(), b"changed");
+    view.update(cx, |v, _| v.term.advance(b"\x1b[?2004h"));
+    cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo".into()));
+    view.update_in(cx, super::TerminalView::paste_clipboard);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(typed(), b"\x1b[200~one\rtwo\x1b[201~");
+}

@@ -74,6 +74,7 @@ pub fn default_shortcut(id: &str) -> Option<&'static str> {
         "new_host" => "ctrl-shift-n",
         "new_local" => "ctrl-n",
         "settings" => "ctrl-,",
+        "reopen_tab" => "ctrl-shift-t",
         "close_tab" => "ctrl-shift-w",
         "help" => "f1",
         _ => return None,

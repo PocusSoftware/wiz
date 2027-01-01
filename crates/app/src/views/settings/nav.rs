@@ -4,8 +4,13 @@ use super::*;
 use crate::widgets::tip;
 
 impl SettingsView {
-    pub(super) fn nav(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let items = Category::ALL.iter().enumerate().map(|(i, &cat)| {
+    /// The page list, as a sidebar, or filling a compact window until a page is picked.
+    pub(super) fn nav(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let shown = Category::ALL
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.available());
+        let items = shown.map(|(i, &cat)| {
             let current = cat == self.category;
             keyboard(div().id(("settings-nav", i)))
                 .px_2()
@@ -25,16 +30,19 @@ impl SettingsView {
                 .on_click(cx.listener(move |t, _, _, cx| t.show(cat, cx)))
         });
         div()
-            .w(px(200.))
-            .flex_none()
+            .when(compact, Styled::flex_1)
+            .when(!compact, |d| {
+                d.w(px(200.))
+                    .flex_none()
+                    .border_r_1()
+                    .border_color(c(palette().border_variant))
+            })
             .h_full()
             .flex()
             .flex_col()
             .gap_0p5()
             .p_2()
             .pt_4()
-            .border_r_1()
-            .border_color(c(palette().border_variant))
             .children(items)
             .child(div().flex_1())
             .child(
@@ -93,38 +101,42 @@ impl SettingsView {
                             cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ShowWhatsNew)),
                         ),
                     )
-                    .child(
-                        action("open-file", "file", "Open settings file", palette().muted)
-                            .on_click(cx.listener(|t, _, _, cx| t.open_file(cx))),
-                    )
-                    .child(
-                        match self.update_check.clone().or_else(|| {
-                            crate::update::available().map(|r| UpdateCheck::Found(r.version))
-                        }) {
-                            Some(UpdateCheck::Checking) => action(
-                                "check-update",
-                                "refresh",
-                                "Checking...",
-                                palette().placeholder,
-                            ),
-                            Some(UpdateCheck::Found(v)) => action(
-                                "check-update",
-                                "download",
-                                &format!("Update to {v}"),
-                                accent_text(),
-                            )
-                            .on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenUpdate)),
-                            ),
-                            _ => action(
-                                "check-update",
-                                "refresh",
-                                "Check for updates",
-                                palette().muted,
-                            )
-                            .on_click(cx.listener(|t, _, _, cx| t.check_for_updates(cx))),
-                        },
-                    ),
+                    .when(crate::platform::LOCAL_SHELL, |d| {
+                        d.child(
+                            action("open-file", "file", "Open settings file", palette().muted)
+                                .on_click(cx.listener(|t, _, _, cx| t.open_file(cx))),
+                        )
+                    })
+                    .when(crate::platform::UPDATES, |d| {
+                        d.child(
+                            match self.update_check.clone().or_else(|| {
+                                crate::update::available().map(|r| UpdateCheck::Found(r.version))
+                            }) {
+                                Some(UpdateCheck::Checking) => action(
+                                    "check-update",
+                                    "refresh",
+                                    "Checking...",
+                                    palette().placeholder,
+                                ),
+                                Some(UpdateCheck::Found(v)) => action(
+                                    "check-update",
+                                    "download",
+                                    &format!("Update to {v}"),
+                                    accent_text(),
+                                )
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenUpdate)),
+                                ),
+                                _ => action(
+                                    "check-update",
+                                    "refresh",
+                                    "Check for updates",
+                                    palette().muted,
+                                )
+                                .on_click(cx.listener(|t, _, _, cx| t.check_for_updates(cx))),
+                            },
+                        )
+                    }),
             )
             .child(
                 div()
@@ -211,6 +223,13 @@ impl SettingsView {
     /// Switch to another page.
     pub(super) fn show(&mut self, category: Category, cx: &mut Context<Self>) {
         self.category = category;
+        self.picked = true;
+        cx.notify();
+    }
+
+    /// From a page back to the list, in a compact window.
+    pub(super) fn back(&mut self, cx: &mut Context<Self>) {
+        self.picked = false;
         cx.notify();
     }
 }
@@ -226,7 +245,12 @@ fn link(id: &'static str, text: String, url: String) -> gpui::Stateful<gpui::Div
 }
 
 /// A row below the pages, styled like them so it reads as part of the sidebar.
-fn action(id: &'static str, name: &str, text: &str, color: u32) -> gpui::Stateful<gpui::Div> {
+pub(super) fn action(
+    id: &'static str,
+    name: &str,
+    text: &str,
+    color: u32,
+) -> gpui::Stateful<gpui::Div> {
     keyboard(div().id(id))
         .px_2()
         .py(px(5.))

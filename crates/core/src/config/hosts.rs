@@ -72,6 +72,8 @@ pub struct Host {
     /// Free-form labels, searchable on the hosts page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<usize>,
     /// Typed into the login shell once it opens, like a snippet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup: Option<String>,
@@ -119,6 +121,7 @@ impl Host {
             os: None,
             logo: None,
             tags: Vec::new(),
+            tab_color: None,
             startup: None,
             forward_agent: false,
             forward_x11: false,

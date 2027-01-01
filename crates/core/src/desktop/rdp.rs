@@ -72,19 +72,56 @@ pub async fn connect(
     match via {
         Some(conn) => {
             let stream = conn.open_tcp(&host.host, host.port).await?;
-            log_in(stream, host, password, size, quality, certs).await
+            log_in(
+                stream,
+                host.clone(),
+                password.reveal().as_str().to_owned(),
+                size,
+                quality,
+                certs,
+            )
+            .await
         }
         None => {
             let stream = TcpStream::connect((host.host.as_str(), host.port)).await?;
-            log_in(stream, host, password, size, quality, certs).await
+            log_in(
+                stream,
+                host.clone(),
+                password.reveal().as_str().to_owned(),
+                size,
+                quality,
+                certs,
+            )
+            .await
         }
     }
 }
 
 async fn log_in<S>(
     stream: S,
-    host: &Host,
-    password: &Secret,
+    host: Host,
+    password: String,
+    size: (u16, u16),
+    quality: Quality,
+    certs: CertVerifier,
+) -> Result<Desktop>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
+{
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        handle.block_on(log_in_blocking(
+            stream, host, password, size, quality, certs,
+        ))
+    })
+    .await
+    .map_err(|e| Error::Desktop(e.to_string()))?
+}
+
+async fn log_in_blocking<S>(
+    stream: S,
+    host: Host,
+    password: String,
     (width, height): (u16, u16),
     quality: Quality,
     certs: CertVerifier,
@@ -95,13 +132,7 @@ where
     let mut framed = TokioFramed::new(stream);
     let (clipboard, cliprdr) = Clipboard::new();
     let mut connector = ClientConnector::new(
-        config(
-            host,
-            password.reveal().as_str().to_owned(),
-            width,
-            height,
-            quality,
-        ),
+        config(&host, password, width, height, quality),
         SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
     )
     .with_static_channel(cliprdr)
@@ -140,29 +171,22 @@ where
         .to_vec();
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let mut framed = TokioFramed::new(tls);
-    let server = host.host.clone().into();
-    let runtime = tokio::runtime::Handle::current();
-    let (framed, result) = tokio::task::spawn_blocking(move || {
-        let result = runtime.block_on(ironrdp_tokio::connect_finalize(
-            upgraded,
-            connector,
-            &mut framed,
-            &mut NtlmOnly,
-            server,
-            key,
-            None,
-        ));
-        (framed, result)
-    })
+    let result = ironrdp_tokio::connect_finalize(
+        upgraded,
+        connector,
+        &mut framed,
+        &mut NtlmOnly,
+        host.host.clone().into(),
+        key,
+        None,
+    )
     .await
-    .map_err(|e| Error::Desktop(e.to_string()))?;
-    let result = result
-        .and_then(ConnectionOutcome::into_connected)
-        .map_err(connector_err)?;
+    .and_then(ConnectionOutcome::into_connected)
+    .map_err(connector_err)?;
     // The factory IronRDP returns keeps the password for as long as the session runs, and
     // logging in again after a reactivation never sends it.
     let activation = ConnectionActivationFactory::new(
-        config(host, String::new(), width, height, quality),
+        config(&host, String::new(), width, height, quality),
         result.activation_factory.io_channel_id(),
         result.activation_factory.user_channel_id(),
     );

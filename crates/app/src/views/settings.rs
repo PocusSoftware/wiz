@@ -77,6 +77,11 @@ impl Category {
         Category::Experimental,
     ];
 
+    /// Shortcuts need key presses, which an on-screen keyboard doesn't send.
+    pub fn available(self) -> bool {
+        self != Category::Shortcuts || !crate::platform::TOUCH
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Category::Appearance => "Appearance",
@@ -96,6 +101,8 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// The page shown. It stays while Settings is closed and opened again.
     category: Category,
+    /// In a compact window, a page was picked and shows in place of the list.
+    picked: bool,
     ui_font: Entity<TextInput>,
     terminal_font: Entity<TextInput>,
     extra_mask: Entity<TextInput>,
@@ -180,6 +187,7 @@ impl SettingsView {
         let mut this = Self {
             focus: cx.focus_handle(),
             category: Category::Appearance,
+            picked: false,
             ui_font: make("IBM Plex Sans", cx),
             terminal_font: make("JetBrainsMono Nerd Font", cx),
             extra_mask: make("project-name, client-name", cx),
@@ -308,17 +316,20 @@ impl SettingsView {
     }
 
     fn row(label: &str, desc: &str, control: impl IntoElement) -> gpui::Div {
+        // The control moves below the text when both don't fit on one line.
         div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_4()
+            .gap_x_4()
+            .gap_y_1()
             .py(px(4.))
             .border_b_1()
             .border_color(c(palette().border_variant))
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(180.))
                     .child(div().child(label.to_string()))
                     .child(
                         div()
@@ -327,7 +338,7 @@ impl SettingsView {
                             .child(desc.to_string()),
                     ),
             )
-            .child(div().flex_none().child(control))
+            .child(div().flex_none().max_w_full().child(control))
     }
 
     /// Small heading over a run of related rows.
@@ -642,6 +653,9 @@ impl SettingsView {
             |s, v| s.key_type_hint = Some(v),
             cx,
         ));
+        if !crate::platform::LOCAL_SHELL {
+            return d;
+        }
         let socket = self.agent_socket.read(cx).value().trim();
         let offer = self.onepassword.filter(|p| *p != socket);
         d.child(Self::row(
@@ -678,7 +692,8 @@ impl Focusable for SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = crate::widgets::compact(window.viewport_size().width);
         div()
             .id("settings-page")
             .track_focus(&self.focus)
@@ -690,27 +705,42 @@ impl Render for SettingsView {
             }))
             .size_full()
             .flex()
-            .child(self.nav(cx))
-            .child(
-                div()
-                    .id("settings-content")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .max_w(px(780.))
-                            .px_4()
-                            .pb_4()
-                            .flex()
-                            .flex_col()
-                            .child(Self::title(self.category.name()))
-                            .child(self.page(cx))
-                            .when_some(self.error.clone(), |d, e| {
-                                d.child(div().mt_2().text_color(c(palette().red)).child(e))
-                            }),
-                    ),
-            )
+            .when(!compact || !self.picked, |d| d.child(self.nav(compact, cx)))
+            .when(!compact || self.picked, |d| {
+                d.child(
+                    div()
+                        .id("settings-content")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .max_w(px(780.))
+                                .px_4()
+                                .pb_4()
+                                .flex()
+                                .flex_col()
+                                .when(compact, |d| {
+                                    d.child(
+                                        div().pt_2().child(
+                                            nav::action(
+                                                "settings-back",
+                                                "arrow-left",
+                                                "Settings",
+                                                palette().muted,
+                                            )
+                                            .on_click(cx.listener(|t, _, _, cx| t.back(cx))),
+                                        ),
+                                    )
+                                })
+                                .child(Self::title(self.category.name()))
+                                .child(self.page(cx))
+                                .when_some(self.error.clone(), |d, e| {
+                                    d.child(div().mt_2().text_color(c(palette().red)).child(e))
+                                }),
+                        ),
+                )
+            })
     }
 }
